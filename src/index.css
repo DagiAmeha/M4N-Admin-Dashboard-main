@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  min-height: 100vh;
+  width: 100%;
+}
+
+body {
+  margin: 0;
+  overflow-x: hidden;
+  background-color: #f3f4f6;
+}
+
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #4f46e5 #111827;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: linear-gradient(180deg, #111827 0%, #0f172a 100%);
+  border-radius: 9999px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #334155 0%, #4f46e5 100%);
+  border-radius: 9999px;
+  border: 2px solid #111827;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #475569 0%, #6366f1 100%);
+}
