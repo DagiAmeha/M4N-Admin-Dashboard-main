@@ -13,6 +13,9 @@ coverage/lcov.info
 /.nyc_output
 tsconfig.tsbuildinfo
 
+# Local uploads (cPanel: persist outside git)
+uploads/
+
 # Environment & secrets
 .env
 .env.*.local

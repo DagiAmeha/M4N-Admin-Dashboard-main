@@ -3,6 +3,16 @@ const isProduction = process.env.NODE_ENV === "production";
 const frontendUrl =
   process.env.FRONTEND_URL?.trim() || "http://localhost:5173";
 
+const port = Number(process.env.PORT) || 5000;
+
+const apiBaseUrl =
+  process.env.API_BASE_URL?.trim() ||
+  process.env.PUBLIC_URL?.trim() ||
+  `http://localhost:${port}`;
+
+const publicUploadBaseUrl =
+  process.env.PUBLIC_UPLOAD_BASE_URL?.trim() || apiBaseUrl;
+
 const corsOrigins = process.env.CORS_ORIGINS
   ? process.env.CORS_ORIGINS.split(",")
       .map((origin) => origin.trim())
@@ -11,7 +21,9 @@ const corsOrigins = process.env.CORS_ORIGINS
 
 export const ENV = {
   NODE_ENV: process.env.NODE_ENV || "development",
-  PORT: Number(process.env.PORT) || 5000,
+  PORT: port,
+  API_BASE_URL: apiBaseUrl,
+  PUBLIC_UPLOAD_BASE_URL: publicUploadBaseUrl,
   MONGODB_URI:
     process.env.MONGODB_URI?.replace(
       "<db_password>",

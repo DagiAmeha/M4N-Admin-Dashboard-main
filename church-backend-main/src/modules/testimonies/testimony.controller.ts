@@ -6,6 +6,7 @@ import {
 } from "./testimony.types.js";
 import { TestimonyValidator } from "./testimony.validation.js";
 import { UserService } from "../users/user.service.js";
+import { toStoredPublicUrl } from "../../utils/media.js";
 
 const parseIntegerId = (idParam: string): number | null => {
   const parsed = Number(idParam);
@@ -83,19 +84,15 @@ const getUploadedImageUrls = (req: Request): string[] => {
 
   if (Array.isArray(files)) {
     return files
-      .map((file) => file.path)
-      .filter(
-        (path): path is string => typeof path === "string" && path.length > 0,
-      );
+      .map((file) => (file.filename ? toStoredPublicUrl(file) : ""))
+      .filter((url) => url.length > 0);
   }
 
   const testimonyFiles =
     files.images ?? files.testimonyImages ?? files.testimonyImage ?? [];
   return testimonyFiles
-    .map((file) => file.path)
-    .filter(
-      (path): path is string => typeof path === "string" && path.length > 0,
-    );
+    .map((file) => (file.filename ? toStoredPublicUrl(file) : ""))
+    .filter((url) => url.length > 0);
 };
 
 const mergeImageInputs = (

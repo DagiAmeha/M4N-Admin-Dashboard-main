@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { SermonService } from "./sermon.service.js";
+import { toStoredPublicUrl } from "../../utils/media.js";
 
 export class SermonController {
   static async getAllSermons(req: Request, res: Response) {
@@ -44,7 +45,7 @@ export class SermonController {
 
       const category = await SermonService.createCategory({
         name,
-        imageUrl: file.path,
+        imageUrl: toStoredPublicUrl(file),
         description,
       });
 
@@ -69,7 +70,7 @@ export class SermonController {
       const updatePayload: any = {};
       if (name) updatePayload.name = name;
       if (description !== undefined) updatePayload.description = description;
-      if (file) updatePayload.imageUrl = file.path;
+      if (file) updatePayload.imageUrl = toStoredPublicUrl(file);
 
       const category = await SermonService.updateCategory(id, updatePayload);
       res.json({ success: true, data: category });
@@ -120,8 +121,10 @@ export class SermonController {
 
       const sermonData = {
         ...req.body,
-        cover_image: files.cover_image[0].path,
-        audio_file: files.audio_file ? files.audio_file[0].path : undefined,
+        cover_image: toStoredPublicUrl(files.cover_image[0]),
+        audio_file: files.audio_file
+          ? toStoredPublicUrl(files.audio_file[0])
+          : undefined,
       };
 
       const sermon = await SermonService.create(sermonData);
@@ -190,8 +193,12 @@ export class SermonController {
         audio_file?: Express.Multer.File[];
       };
       const filePaths: any = {};
-      if (files?.cover_image) filePaths.cover_image = files.cover_image[0].path;
-      if (files?.audio_file) filePaths.audio_file = files.audio_file[0].path;
+      if (files?.cover_image) {
+        filePaths.cover_image = toStoredPublicUrl(files.cover_image[0]);
+      }
+      if (files?.audio_file) {
+        filePaths.audio_file = toStoredPublicUrl(files.audio_file[0]);
+      }
       const updated = await SermonService.updateSermon(
         slug,
         req.body,

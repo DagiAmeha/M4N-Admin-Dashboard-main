@@ -4,6 +4,7 @@ import { CreateEventInput, UpdateEventInput } from "./event.types.js";
 import { EventValidator } from "./event.validation.js";
 import { UserService } from "../users/user.service.js";
 import { EventRegistration } from "./event.registration.model.js";
+import { toStoredPublicUrl } from "../../utils/media.js";
 
 const getOptionalString = (value: unknown): string | undefined => {
   return typeof value === "string" ? value : undefined;
@@ -33,8 +34,8 @@ const parseOptionalBoolean = (value: unknown): boolean | undefined => {
 
 const getUploadedCoverImageUrl = (req: Request): string | undefined => {
   const file = req.file as Express.Multer.File | undefined;
-  if (file?.path) {
-    return file.path;
+  if (file?.filename) {
+    return toStoredPublicUrl(file);
   }
 
   const files = req.files as
@@ -47,10 +48,13 @@ const getUploadedCoverImageUrl = (req: Request): string | undefined => {
   }
 
   if (Array.isArray(files)) {
-    return files[0]?.path;
+    const first = files[0];
+    return first?.filename ? toStoredPublicUrl(first) : undefined;
   }
 
-  return files.cover_image?.[0]?.path ?? files.coverImage?.[0]?.path;
+  const cover =
+    files.cover_image?.[0] ?? files.coverImage?.[0];
+  return cover?.filename ? toStoredPublicUrl(cover) : undefined;
 };
 
 export class EventController {

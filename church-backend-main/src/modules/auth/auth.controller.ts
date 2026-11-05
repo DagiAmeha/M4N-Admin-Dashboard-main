@@ -3,6 +3,7 @@ import { AuthService } from "./auth.service.js";
 import { UserService } from "../users/user.service.js";
 import { RegisterInput, UpdateProfileInput } from "../users/user.types.js";
 import { EventRegistration } from "../events/event.registration.model.js"; // used to count user registrations
+import { toStoredPublicUrl } from "../../utils/media.js";
 
 export class AuthController {
   /**
@@ -151,8 +152,8 @@ export class AuthController {
         allowedFields.phone_number = updateData.phone_number.trim();
       }
 
-      if (uploadedFile?.path) {
-        allowedFields.profile_image = uploadedFile.path;
+      if (uploadedFile?.filename) {
+        allowedFields.profile_image = toStoredPublicUrl(uploadedFile);
       } else if (
         typeof updateData.profile_image === "string" &&
         updateData.profile_image.trim()

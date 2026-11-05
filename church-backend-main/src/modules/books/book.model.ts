@@ -44,7 +44,7 @@ const bookSchema = new mongoose.Schema<IBook>(
     },
     fileUrl: {
       type: String,
-      required: true, // stored on Cloudinary / S3
+      required: true, // private filename or legacy Cloudinary URL
     },
     isActive: {
       type: Boolean,

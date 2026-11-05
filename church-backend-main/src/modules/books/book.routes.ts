@@ -14,6 +14,11 @@ const router = Router();
  * POST /books/:id/buy - buy a book (protected)
  */
 router.get("/", BookController.getBooks);
+router.get(
+  "/download/:id",
+  authMiddleware,
+  BookController.downloadBook,
+);
 router.get("/:bookId", BookController.getBook);
 router.get("/:bookId/read", authMiddleware, BookController.readBook);
 router.post("/:bookId/buy", authMiddleware, initializeBookPaymentController);

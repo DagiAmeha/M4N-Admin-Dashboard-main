@@ -1,4 +1,5 @@
 import express from "express";
+import path from "path";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -19,6 +20,9 @@ import liveRoutes from "./modules/live/live.routes.js";
 import homeRoutes from "./modules/home/home.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
 import { ENV } from "./config/env.js";
+import { ensureUploadDirectories } from "./utils/media.js";
+
+ensureUploadDirectories();
 
 const app = express();
 
@@ -47,6 +51,11 @@ app.use(compression());
 app.use(mongoSanitize());
 app.use(hpp());
 app.disable("x-powered-by");
+
+app.use(
+  "/uploads",
+  express.static(path.join(process.cwd(), "uploads", "public")),
+);
 
 app.use((req, res, next) => {
   if (req.is("application/json") && typeof req.body === "string") {

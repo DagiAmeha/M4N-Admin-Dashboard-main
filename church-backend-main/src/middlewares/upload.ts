@@ -1,70 +1,26 @@
 import multer from "multer";
-import { CloudinaryStorage } from "multer-storage-cloudinary";
-import cloudinary from "../config/cloudinary.js";
+import {
+  isPrivateUploadField,
+  uniqueUploadFilename,
+  UPLOADS_PRIVATE_DIR,
+  UPLOADS_PUBLIC_DIR,
+} from "../utils/media.js";
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: async (_, file) => {
-    try {
-      const mimetype =
-        typeof file?.mimetype === "string" ? file.mimetype : undefined;
-
-      // Determine upload destination by fieldname first, then fall back to mimetype
-      const field = file?.fieldname;
-
-      if (field === "cover" || field === "coverImage") {
-        return {
-          folder: "books/covers",
-          resource_type: "image",
-        };
-      }
-
-      if (field === "file" || field === "book_file" || field === "bookFile") {
-        return {
-          folder: "books/files",
-          resource_type: "image",
-          type: "authenticated", // This makes the file private
-          format: "pdf",
-        };
-      }
-
-      if (
-        field === "images" ||
-        field === "testimonyImage" ||
-        field === "testimonyImages"
-      ) {
-        return {
-          folder: "testimonies/images",
-          resource_type: "image",
-        };
-      }
-
-      if (
-        field === "profile_image" ||
-        field === "profileImage" ||
-        field === "avatar"
-      ) {
-        return {
-          folder: "users/profiles",
-          resource_type: "image",
-        };
-      }
-
-      const isAudio = mimetype ? mimetype.startsWith("audio") : false;
-
-      return {
-        folder: isAudio ? "sermons/audio" : "sermons/images",
-        resource_type: isAudio ? "auto" : "image",
-      };
-    } catch (error) {
-      console.error("Error determining Cloudinary upload parameters:", error);
-      // Ensure we always return a params object so the upload doesn't crash
-      return {
-        folder: "sermons/misc",
-        resource_type: "auto",
-      };
-    }
+const storage = multer.diskStorage({
+  destination: (_req, file, cb) => {
+    const dir = isPrivateUploadField(file.fieldname)
+      ? UPLOADS_PRIVATE_DIR
+      : UPLOADS_PUBLIC_DIR;
+    cb(null, dir);
+  },
+  filename: (_req, file, cb) => {
+    cb(null, uniqueUploadFilename(file.originalname));
   },
 });
 
-export const upload = multer({ storage });
+export const upload = multer({
+  storage,
+  limits: {
+    fileSize: 50 * 1024 * 1024,
+  },
+});

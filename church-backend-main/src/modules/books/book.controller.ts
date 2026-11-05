@@ -1,58 +1,44 @@
+import fs from "fs";
+import path from "path";
 import { Request, Response } from "express";
-import BookService from "./book.service.js";
 import cloudinary from "../../config/cloudinary.js";
+import BookService from "./book.service.js";
+import {
+  bookDownloadPath,
+  isCloudinaryUrl,
+  resolvePrivateBookFilePath,
+  toStoredPrivateFilename,
+  toStoredPublicUrl,
+} from "../../utils/media.js";
 
-/**
- * Helper to extract Public ID from a Cloudinary URL
- * Example: https://res.cloudinary.com/.../v123/books/files/xyz.pdf -> books/files/xyz
- */
-const extractPublicId = (url: string): string => {
+const extractCloudinaryPublicId = (url: string): string => {
   if (!url) return "";
-
-  // Look for your specific folder path
   const folderMatch = url.match(/books\/files\/[^.]+/);
-  if (folderMatch) {
-    return folderMatch[0]; // returns 'books/files/r8hopmyxjrbuelq6qxp0'
-  }
-
-  // Fallback for older formats
+  if (folderMatch) return folderMatch[0];
   const parts = url.split("/");
   return parts[parts.length - 1].split(".")[0];
 };
 
-export const getBookViewUrl = (fileUrl: string) => {
-  const publicId = extractPublicId(fileUrl);
-
-  // Generate a signed URL using the v2 API
-  // Note: Ensure the file was uploaded as resource_type: 'image' and type: 'authenticated'
+const getLegacyCloudinaryBookUrl = (fileUrl: string): string => {
+  const publicId = extractCloudinaryPublicId(fileUrl);
   return cloudinary.utils.private_download_url(publicId, "pdf", {
     resource_type: "image",
     type: "authenticated",
-    expires_at: Math.floor(Date.now() / 1000) + 3600, // 1 hour expiration
-    attachment: false, // Ensures browser opens it inline
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    attachment: false,
   });
 };
 
-// ================= STORE =================
-
 export class BookController {
-  // GET /books
   static async getBooks(req: Request, res: Response) {
     try {
       const books = await BookService.getAllBooks();
-
-      res.json({
-        success: true,
-        data: books,
-      });
+      res.json({ success: true, data: books });
     } catch {
       res.status(500).json({ success: false });
     }
   }
 
-  // ================= DETAILS =================
-
-  // GET /books/:id
   static async getBook(req: Request, res: Response) {
     try {
       const book = await BookService.getBookById(req.params.bookId);
@@ -67,9 +53,6 @@ export class BookController {
     }
   }
 
-  // ================= ADMIN CREATE =================
-
-  // POST /books
   static async createBook(req: Request, res: Response) {
     try {
       const files = req.files as
@@ -79,27 +62,25 @@ export class BookController {
           }
         | undefined;
 
-      const coverPath = files?.coverImage
-        ? files.coverImage[0].path
+      const coverImage = files?.coverImage
+        ? toStoredPublicUrl(files.coverImage[0])
         : req.body.coverImage;
-      const filePath = files?.file
-        ? files.file[0].path
+      const fileUrl = files?.file
+        ? toStoredPrivateFilename(files.file[0])
         : req.body.fileUrl || req.body.file;
 
-      if (!coverPath || !filePath) {
+      if (!coverImage || !fileUrl) {
         return res.status(400).json({
           success: false,
           message: "Both cover image and book file are required",
         });
       }
 
-      const payload = {
+      const book = await BookService.createBook({
         ...req.body,
-        coverImage: coverPath,
-        fileUrl: filePath,
-      };
-
-      const book = await BookService.createBook(payload);
+        coverImage,
+        fileUrl,
+      });
 
       res.status(201).json({ success: true, data: book });
     } catch (error) {
@@ -111,12 +92,9 @@ export class BookController {
     }
   }
 
-  // ================= READ ONLINE =================
-
-  // GET /books/:bookId/read
   static async readBook(req: Request, res: Response) {
     try {
-      const userId = req.userId; // Ensure this is populated by your auth middleware
+      const userId = req.userId;
       const bookId = req.params.bookId;
 
       const canRead = await BookService.canUserReadBook(userId, bookId);
@@ -129,16 +107,20 @@ export class BookController {
 
       const book = await BookService.getBookByIdToRead(bookId);
 
-      if (!book || !book.fileUrl) {
+      if (!book?.fileUrl) {
         return res.status(404).json({ message: "Book file not found" });
       }
 
-      // Pass the fileUrl to the signer, which now extracts the publicId automatically
-      const signedUrl = getBookViewUrl(book.fileUrl);
+      if (isCloudinaryUrl(book.fileUrl)) {
+        return res.json({
+          success: true,
+          fileUrl: getLegacyCloudinaryBookUrl(book.fileUrl),
+        });
+      }
 
       res.json({
         success: true,
-        fileUrl: signedUrl,
+        fileUrl: bookDownloadPath(String(book._id)),
       });
     } catch (error) {
       console.error("Read Error:", error);
@@ -146,9 +128,50 @@ export class BookController {
     }
   }
 
-  // ================= ADMIN UPDATE =================
+  static async downloadBook(req: Request, res: Response) {
+    try {
+      const userId = req.userId;
+      const bookId = req.params.id;
 
-  // PUT /books/:id
+      const canRead = await BookService.canUserReadBook(userId, bookId);
+
+      if (!canRead) {
+        return res.status(403).json({
+          success: false,
+          message: "You must purchase this book first",
+        });
+      }
+
+      const book = await BookService.getBookByIdToRead(bookId);
+
+      if (!book?.fileUrl) {
+        return res.status(404).json({
+          success: false,
+          message: "Book file not found",
+        });
+      }
+
+      if (isCloudinaryUrl(book.fileUrl)) {
+        return res.redirect(getLegacyCloudinaryBookUrl(book.fileUrl));
+      }
+
+      const absolutePath = path.resolve(resolvePrivateBookFilePath(book.fileUrl));
+
+      if (!fs.existsSync(absolutePath)) {
+        return res.status(404).json({
+          success: false,
+          message: "Book file is missing on the server",
+        });
+      }
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.sendFile(absolutePath);
+    } catch (error) {
+      console.error("Download Error:", error);
+      res.status(500).json({ success: false, message: "Download failed" });
+    }
+  }
+
   static async updateBook(req: Request, res: Response) {
     try {
       const files = req.files as
@@ -158,15 +181,14 @@ export class BookController {
           }
         | undefined;
 
-      const coverPath = files?.coverImage
-        ? files.coverImage[0].path
-        : undefined;
-      const filePath = files?.file ? files.file[0].path : undefined;
+      const payload: Record<string, unknown> = { ...req.body };
 
-      const payload: any = { ...req.body };
-
-      if (coverPath) payload.coverImage = coverPath;
-      if (filePath) payload.fileUrl = filePath;
+      if (files?.coverImage) {
+        payload.coverImage = toStoredPublicUrl(files.coverImage[0]);
+      }
+      if (files?.file) {
+        payload.fileUrl = toStoredPrivateFilename(files.file[0]);
+      }
 
       const book = await BookService.updateBook(req.params.id, payload);
 
@@ -183,9 +205,6 @@ export class BookController {
     }
   }
 
-  // ================= ADMIN DELETE =================
-
-  // DELETE /books/:id
   static async deleteBook(req: Request, res: Response) {
     try {
       const book = await BookService.deleteBook(req.params.id);
