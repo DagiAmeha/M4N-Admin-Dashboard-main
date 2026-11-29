@@ -12,10 +12,6 @@ import Badge from "../../components/ui/Badge";
 import PageHeader from "../../components/ui/PageHeader";
 import toast from "react-hot-toast";
 
-function categoryName(c: Category | string) {
-  return typeof c === "string" ? c : c.name;
-}
-
 export default function SermonsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState("");
@@ -37,10 +33,10 @@ export default function SermonsPage() {
 
   useEffect(() => {
     api.get("/api/sermons/categories").then((r) => {
-      const cats = r.data?.data ?? r.data ?? [];
+      const cats = r.data?.data ?? [];
       setCategories(cats);
       if (cats.length > 0) setSelectedCategory(cats[0]._id);
-    });
+    }).catch(() => toast.error("Failed to load categories"));
   }, []);
 
   useEffect(() => {
@@ -51,7 +47,7 @@ export default function SermonsPage() {
   async function fetchSermons(catId: string) {
     setLoading(true);
     try {
-      const res = await api.get(`/api/sermons?categoryId=${catId}`);
+      const res = await api.get(`/api/sermons/admin?categoryId=${catId}`);
       setSermons(res.data?.data ?? res.data ?? []);
     } catch {
       toast.error("Failed to load sermons");
@@ -61,11 +57,15 @@ export default function SermonsPage() {
   }
 
   function openCreate() {
+    if (categories.length === 0) {
+      toast.error("Create a sermon category first");
+      return;
+    }
     setEditing(null);
     setTitle("");
     setPastorName("");
     setDate("");
-    setCategoryInput(categories[0]?.name ?? "");
+    setCategoryInput(selectedCategory || categories[0]?._id || "");
     setIsPremium(false);
     setCoverFile(null);
     setAudioFile(null);
@@ -77,7 +77,7 @@ export default function SermonsPage() {
     setTitle(s.title);
     setPastorName(s.pastor_name);
     setDate(s.date.slice(0, 10));
-    setCategoryInput(categoryName(s.category));
+    setCategoryInput(typeof s.category === "string" ? s.category : s.category._id);
     setIsPremium(s.is_premium);
     setCoverFile(null);
     setAudioFile(null);
@@ -85,15 +85,16 @@ export default function SermonsPage() {
   }
 
   async function handleSave() {
-    if (!title || !pastorName || !date || !categoryInput)
+    if (!title.trim() || !pastorName.trim() || !date || !categoryInput)
       return toast.error("Fill all required fields");
+    if (!editing && !coverFile) return toast.error("Cover image is required");
     setSaving(true);
     try {
       const fd = new FormData();
-      fd.append("title", title);
-      fd.append("pastor_name", pastorName);
+      fd.append("title", title.trim());
+      fd.append("pastor_name", pastorName.trim());
       fd.append("date", date);
-      fd.append("category", categoryInput);
+      fd.append("category", editing ? categoryInput : categories.find((c) => c._id === categoryInput)?.name ?? "");
       fd.append("is_premium", String(isPremium));
       if (coverFile) fd.append("cover_image", coverFile);
       if (audioFile) fd.append("audio_file", audioFile);
@@ -102,12 +103,12 @@ export default function SermonsPage() {
         await api.put(`/api/sermons/update/${editing.slug}`, fd);
         toast.success("Sermon updated");
       } else {
-        if (!coverFile) return toast.error("Cover image is required");
         await api.post("/api/sermons/create", fd);
         toast.success("Sermon created");
       }
       setModalOpen(false);
-      if (selectedCategory) fetchSermons(selectedCategory);
+      if (selectedCategory !== categoryInput) setSelectedCategory(categoryInput);
+      else if (selectedCategory) fetchSermons(selectedCategory);
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data
@@ -264,7 +265,7 @@ export default function SermonsPage() {
             onChange={(e) => setCategoryInput(e.target.value)}
           >
             {categories.map((c) => (
-              <option key={c._id} value={c.name}>
+              <option key={c._id} value={c._id}>
                 {c.name}
               </option>
             ))}

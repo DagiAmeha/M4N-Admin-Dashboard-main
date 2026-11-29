@@ -1,4 +1,19 @@
 # Mission For Nation Ministry — Admin Dashboard
+
+## Current backend integration
+
+The dashboard uses `VITE_API_BASE_URL` as the backend origin (without `/api`).
+Copy `.env.example` to `.env` for local development and set the same variable in
+the dashboard host before building. The current target is
+`https://app.mfni.church`. The backend must allow the dashboard's exact HTTPS
+origin in `CORS_ORIGINS`.
+
+Deploy the matching backend source in `C:\Users\Dagi Ameha\Desktop\backend`
+before deploying this dashboard build. It adds the admin payment lists, yearly
+graph, live controls, event registration list, and admin sermon listing used by
+these pages. Admin users need `role: "admin"` or `is_admin: true` in the backend
+database and a Firebase account in the same Firebase project as the dashboard.
+
 ## Complete Frontend Documentation
 
 ---
@@ -131,7 +146,7 @@ frontend/
 Create `frontend/.env` with the following variables. Replace the values with your actual Firebase project credentials:
 
 ```env
-VITE_API_BASE_URL=http://localhost:5000
+VITE_API_BASE_URL=https://app.mfni.church
 
 # Firebase — get these from Firebase Console → Project Settings → Your Apps
 VITE_FIREBASE_API_KEY=your-api-key
@@ -353,7 +368,7 @@ useEffect(() => { fetchItems(page); }, [page]);
 
 A single Axios instance is created and exported as `api`. All pages import this instead of raw `axios`.
 
-**Base URL:** Read from `VITE_API_BASE_URL` env variable (default: `http://localhost:5000`).
+**Base URL:** Read from `VITE_API_BASE_URL` env variable (default: `https://app.mfni.church`).
 
 **Request Interceptor:**
 1. Checks if `auth.currentUser` exists (Firebase user is logged in)
@@ -724,7 +739,7 @@ All shared interfaces are in `src/types/index.ts`.
 
 ## 14. Backend API Contract
 
-All API calls go to `VITE_API_BASE_URL` (default `http://localhost:5000`). All protected endpoints require `Authorization: Bearer <firebase-id-token>`.
+All API calls go to `VITE_API_BASE_URL` (default `https://app.mfni.church`). All protected endpoints require `Authorization: Bearer <firebase-id-token>`.
 
 ### Auth
 

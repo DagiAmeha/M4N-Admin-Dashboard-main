@@ -49,29 +49,46 @@ function getFirebaseSignInErrorMessage(error: unknown): string {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(() => {
-    const stored = localStorage.getItem("admin_user");
-    return stored ? JSON.parse(stored) : null;
-  });
+  const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+
+  async function getAdminProfile(fbUser: FirebaseUser): Promise<User> {
+    const token = await fbUser.getIdToken();
+    const res = await api.post("/api/auth/session", { idToken: token });
+    const profile: User = res.data?.user ?? res.data?.data;
+    if (!profile || (profile.role !== "admin" && !profile.is_admin)) {
+      throw new Error("Access denied. Admin account required.");
+    }
+    localStorage.setItem("admin_token", token);
+    localStorage.setItem("admin_user", JSON.stringify(profile));
+    return profile;
+  }
 
   // Keep token fresh whenever Firebase refreshes it
   useEffect(() => {
+    let active = true;
     const unsubscribe = onAuthStateChanged(
       auth,
       async (fbUser: FirebaseUser | null) => {
         if (fbUser) {
-          const token = await fbUser.getIdToken();
-          localStorage.setItem("admin_token", token);
+          try {
+            const profile = await getAdminProfile(fbUser);
+            if (active) setUser(profile);
+          } catch {
+            if (active) setUser(null);
+            localStorage.removeItem("admin_user");
+            localStorage.removeItem("admin_token");
+            await signOut(auth);
+          }
         } else {
           localStorage.removeItem("admin_token");
           localStorage.removeItem("admin_user");
           setUser(null);
         }
-        setLoading(false);
+        if (active) setLoading(false);
       },
     );
-    return unsubscribe;
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   async function login(email: string, password: string) {
@@ -83,29 +100,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(getFirebaseSignInErrorMessage(error));
     }
 
-    // 2. Get Firebase ID token
-    const token = await credential.user.getIdToken();
-    localStorage.setItem("admin_token", token);
-
-    // 3. Verify with backend — creates/updates user record and returns profile
-    const res = await api.post(
-      "/api/auth/session",
-      {
-        idToken: token,
-      },
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
-
-    const profile: User = res.data?.user ?? res.data?.data ?? res.data;
-
-    // 4. Ensure admin role
-    if (!profile || (profile.role !== "admin" && !profile.is_admin)) {
+    let profile: User;
+    try {
+      profile = await getAdminProfile(credential.user);
+    } catch (error) {
       await signOut(auth);
       localStorage.removeItem("admin_token");
-      throw new Error("Access denied. Admin account required.");
+      localStorage.removeItem("admin_user");
+      throw error;
     }
-
-    localStorage.setItem("admin_user", JSON.stringify(profile));
     setUser(profile);
   }
 
@@ -123,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used inside AuthProvider");

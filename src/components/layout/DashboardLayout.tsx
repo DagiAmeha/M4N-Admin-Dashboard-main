@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { Bell, Menu, Search, X } from "lucide-react";
 import Sidebar from "./Sidebar";
@@ -23,10 +23,6 @@ export default function DashboardLayout() {
   const pageTitle = titles[location.pathname] ?? "Admin";
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
-
-  useEffect(() => {
-    setSidebarOpen(false);
-  }, [location.pathname]);
 
   return (
     <div className="flex h-screen bg-gray-100 overflow-hidden">

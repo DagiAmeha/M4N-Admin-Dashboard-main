@@ -1,4 +1,4 @@
-import { useState, type FormEvent, useEffect, useRef } from "react";
+import { useState, type FormEvent, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Mail, Lock, LogIn } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -15,19 +15,14 @@ interface Particle {
 }
 
 function Particles() {
-  const [particles, setParticles] = useState<Particle[]>([]);
-  useEffect(() => {
-    setParticles(
-      Array.from({ length: 28 }, (_, i) => ({
-        id: i,
-        x: Math.random() * 100,
-        size: Math.random() * 3 + 1,
-        duration: Math.random() * 12 + 8,
-        delay: Math.random() * 10,
-        opacity: Math.random() * 0.5 + 0.1,
-      })),
-    );
-  }, []);
+  const particles: Particle[] = Array.from({ length: 28 }, (_, i) => ({
+    id: i,
+    x: (i * 47.37) % 100,
+    size: (i % 3) + 1,
+    duration: (i % 12) + 8,
+    delay: (i % 10),
+    opacity: ((i % 5) + 1) / 10,
+  }));
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none">

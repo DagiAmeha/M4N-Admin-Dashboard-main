@@ -98,6 +98,13 @@ function normalizeRegisteredUsers(value: unknown): RegisteredUserItem[] {
   return users;
 }
 
+function localDateTime(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export default function EventsPage() {
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,6 +132,14 @@ export default function EventsPage() {
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [allowsRegistration, setAllowsRegistration] = useState(true);
   const [isFull, setIsFull] = useState(false);
+  const [capacity, setCapacity] = useState("");
+  const [errors, setErrors] = useState<{
+    title?: string;
+    description?: string;
+    dateTime?: string;
+    location?: string;
+    capacity?: string;
+  }>({});
 
   async function fetchEvents(p = 1) {
     setLoading(true);
@@ -156,6 +171,8 @@ export default function EventsPage() {
     setCoverFile(null);
     setAllowsRegistration(true);
     setIsFull(false);
+    setCapacity("");
+    setErrors({});
     setModalOpen(true);
   }
 
@@ -163,11 +180,13 @@ export default function EventsPage() {
     setEditing(ev);
     setTitle(ev.title);
     setDescription(ev.description);
-    setDateTime(ev.date_time.slice(0, 16));
+    setDateTime(localDateTime(ev.date_time));
     setLocation(ev.location);
     setCoverFile(null);
     setAllowsRegistration(ev.allows_registration);
-    setIsFull(ev.is_full);
+    setIsFull(ev.manually_full ?? ev.is_full);
+    setCapacity(ev.capacity == null ? "" : String(ev.capacity));
+    setErrors({});
     setModalOpen(true);
   }
 
@@ -205,34 +224,68 @@ export default function EventsPage() {
   }
 
   async function handleSave() {
-    if (!title || !description || !dateTime || !location) {
-      return toast.error("Fill all required fields");
+    const newErrors: Record<string, string> = {};
+
+    if (!title.trim()) {
+      newErrors.title = "Title is required.";
+    } else if (title.trim().length < 3) {
+      newErrors.title = "Title must be at least 3 characters long.";
     }
+
+    if (!description.trim()) {
+      newErrors.description = "Description is required.";
+    }
+
+    if (!location.trim()) {
+      newErrors.location = "Location is required.";
+    }
+
+    if (!dateTime) {
+      newErrors.dateTime = "Date and time are required.";
+    } else {
+      const selected = new Date(dateTime);
+      if (isNaN(selected.getTime())) {
+        newErrors.dateTime = "Please enter a valid date and time.";
+      }
+    }
+    if (capacity && (!Number.isSafeInteger(Number(capacity)) || Number(capacity) < 1)) {
+      newErrors.capacity = "Enter a positive whole number or leave it blank.";
+    }
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
+      const firstError = Object.values(newErrors)[0];
+      return toast.error(firstError);
+    }
+
+    setErrors({});
     setSaving(true);
     try {
       const fd = new FormData();
-      fd.append("title", title);
-      fd.append("description", description);
+      fd.append("title", title.trim());
+      fd.append("description", description.trim());
       fd.append("date_time", new Date(dateTime).toISOString());
-      fd.append("location", location);
+      fd.append("location", location.trim());
       fd.append("allows_registration", String(allowsRegistration));
+      fd.append("capacity", capacity);
       if (editing) fd.append("is_full", String(isFull));
       if (coverFile) fd.append("cover_image", coverFile);
 
       if (editing) {
         await api.put(`/api/events/${editing._id}`, fd);
-        toast.success("Event updated");
+        toast.success("Event updated successfully");
       } else {
         await api.post("/api/events", fd);
-        toast.success("Event created");
+        toast.success("Event created successfully");
       }
       setModalOpen(false);
       fetchEvents(page);
     } catch (err: unknown) {
-      const msg =
+      const serverMsg =
         (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to save";
-      toast.error(msg);
+          ?.message;
+
+      toast.error(serverMsg ?? "Failed to save event. Please check the form.");
     } finally {
       setSaving(false);
     }
@@ -307,7 +360,7 @@ export default function EventsPage() {
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1.5">
                   <Users size={14} className="text-gray-400" />
-                  <span>{e.registration_count}</span>
+                  <span>{e.registration_count}{e.capacity != null ? ` / ${e.capacity}` : ""}</span>
                 </div>
                 <Button
                   variant="ghost"
@@ -462,25 +515,44 @@ export default function EventsPage() {
           <Input
             label="Title *"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            placeholder="At least 3 characters (e.g. Sunday Service)"
+            error={errors.title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
+            }}
             className="md:col-span-2"
           />
           <Textarea
             label="Description *"
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Describe the event, agenda, speakers, etc."
+            error={errors.description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              if (errors.description) setErrors((prev) => ({ ...prev, description: undefined }));
+            }}
             className="md:col-span-2"
           />
           <Input
             label="Date & Time *"
             type="datetime-local"
             value={dateTime}
-            onChange={(e) => setDateTime(e.target.value)}
+            error={errors.dateTime}
+            onChange={(e) => {
+              setDateTime(e.target.value);
+              if (errors.dateTime) setErrors((prev) => ({ ...prev, dateTime: undefined }));
+            }}
           />
           <Input
             label="Location *"
             value={location}
-            onChange={(e) => setLocation(e.target.value)}
+            placeholder="e.g. Main Sanctuary / Online"
+            error={errors.location}
+            onChange={(e) => {
+              setLocation(e.target.value);
+              if (errors.location) setErrors((prev) => ({ ...prev, location: undefined }));
+            }}
           />
           <FileUpload
             label={
@@ -494,6 +566,19 @@ export default function EventsPage() {
               coverFile?.name ??
               (editing?.cover_image ? "Current image already uploaded" : "")
             }
+          />
+          <Input
+            label="Registration capacity"
+            type="number"
+            min="1"
+            step="1"
+            placeholder="Unlimited"
+            value={capacity}
+            error={errors.capacity}
+            onChange={(e) => {
+              setCapacity(e.target.value);
+              if (errors.capacity) setErrors((prev) => ({ ...prev, capacity: undefined }));
+            }}
           />
           <div className="flex items-center gap-3">
             <input

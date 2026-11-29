@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ShoppingBag } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import api from "../../api/axios";
@@ -10,6 +10,26 @@ import toast from "react-hot-toast";
 
 type PaymentType = "books" | "subscriptions" | "donations";
 type SortOption = "newest" | "oldest" | "amount_desc" | "amount_asc";
+type PaymentRecord = {
+  _id: string;
+  amount: number;
+  paymentRef: string;
+  status?: string;
+  paymentStatus?: string;
+  createdAt: string;
+  paidAt?: string;
+  paid_at?: string;
+  startDate?: string;
+  book?: Book | string;
+  plan?: Subscription["plan"];
+  user?: { username: string; email?: string } | null;
+  currency?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  message?: string;
+};
+type PaymentColumn = { header: string; cell: (record: PaymentRecord) => ReactNode };
 
 const PAGE_SIZE = 20;
 const FETCH_LIMIT = 100;
@@ -30,68 +50,69 @@ const HIGH_VALUE_DEFAULT: Record<PaymentType, string> = {
   donations: "5000",
 };
 
-function bookTitle(b: Book | string): string {
+function bookTitle(b?: Book | string): string {
   return typeof b === "string" ? b : (b?.title ?? "Prayer Book");
 }
 
-function planName(p: Subscription["plan"]): string {
+function planName(p?: Subscription["plan"]): string {
   return typeof p === "string" ? p : (p?.name ?? "Plan");
 }
 
-function getRecordStatus(record: any): string {
+function getRecordStatus(record: PaymentRecord): string {
   return (record.status ?? record.paymentStatus ?? "").toString().toLowerCase();
 }
 
-function getRecordAmount(record: any): number {
+function getRecordAmount(record: PaymentRecord): number {
   return Number(record.amount ?? 0);
 }
 
-function getRecordTimestamp(record: any): number {
-  const rawDate = record.paidAt ?? record.paid_at ?? record.createdAt;
+function getRecordTimestamp(record: PaymentRecord): number {
+  const rawDate = record.paidAt ?? record.paid_at ?? record.startDate ?? record.createdAt;
   const value = rawDate ? new Date(rawDate).getTime() : NaN;
   return Number.isNaN(value) ? 0 : value;
 }
 
-function getRecordUserName(record: any): string {
+function getRecordUserName(record: PaymentRecord): string {
   const donationName = [record.firstName, record.lastName]
     .filter(Boolean)
     .join(" ")
     .trim();
-  return record.user?.username ?? donationName ?? "Unknown";
+  return record.user?.username || donationName || "Unknown";
 }
 
-function getRecordSearchText(record: any, selectedType: PaymentType): string {
+function getRecordSearchText(record: PaymentRecord, selectedType: PaymentType): string {
   const typeText =
     selectedType === "books"
       ? bookTitle(record.book)
       : selectedType === "subscriptions"
         ? planName(record.plan)
-        : (record.reason ?? "Donation").toString();
+        : (record.message ?? "Donation").toString();
 
   return [
     getRecordUserName(record),
     record.paymentRef ?? "",
-    record.email ?? "",
+    record.user?.email ?? record.email ?? "",
     typeText,
   ]
     .join(" ")
     .toLowerCase();
 }
 
-function getFriendlyFetchError(error: any, fallback: string): string {
-  if (error.code === "ECONNABORTED" || error.message?.includes("timeout")) {
+function getFriendlyFetchError(error: unknown, fallback: string): string {
+  const issue = error as { code?: string; message?: string; response?: { status?: number; data?: { message?: string } } };
+  if (issue.code === "ECONNABORTED" || issue.message?.includes("timeout")) {
     return "Request timed out. Please try again.";
   }
 
-  if (!error.response) {
+  if (!issue.response) {
     return "Network error. Please check your connection.";
   }
 
-  if (error.response?.status >= 500) {
+  if ((issue.response?.status ?? 0) >= 500) {
     return "Server error. Please try again later.";
   }
 
-  return error.response?.data?.message ?? fallback;
+  return issue.response?.data?.message ?? fallback;
 }
 
 async function fetchAllPages<T>(endpoint: string): Promise<T[]> {
@@ -136,7 +157,7 @@ export default function PaymentsPage() {
     try {
       const records = await fetchAllPages<Purchase>("/api/purchase/all");
       setPurchases(records);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(getFriendlyFetchError(error, "Failed to load purchases."));
     } finally {
       setLoading(false);
@@ -150,7 +171,7 @@ export default function PaymentsPage() {
         "/api/subscription/all",
       );
       setSubscriptions(records);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(
         getFriendlyFetchError(error, "Failed to load subscriptions."),
       );
@@ -164,7 +185,7 @@ export default function PaymentsPage() {
     try {
       const records = await fetchAllPages<Donation>("/api/donations/all");
       setDonations(records);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(getFriendlyFetchError(error, "Failed to load donations."));
     } finally {
       setLoading(false);
@@ -180,7 +201,7 @@ export default function PaymentsPage() {
     else fetchDonations();
   }, [selectedType]);
 
-  const activeRecords = useMemo<any[]>(() => {
+  const activeRecords = useMemo<PaymentRecord[]>(() => {
     if (selectedType === "books") return purchases;
     if (selectedType === "subscriptions") return subscriptions;
     return donations;
@@ -265,12 +286,12 @@ export default function PaymentsPage() {
     setPage(1);
   }
 
-  const columns: any[] = [
+  const columns: PaymentColumn[] = [
     ...(selectedType === "books"
       ? [
           {
             header: "Book",
-            cell: (p: any) => (
+            cell: (p: PaymentRecord) => (
               <div className="flex items-center gap-2">
                 {typeof p.book !== "string" && p.book?.coverImage && (
                   <img
@@ -288,19 +309,18 @@ export default function PaymentsPage() {
         ? [
             {
               header: "Plan",
-              cell: (s: any) =>
-                typeof s.plan === "string" ? s.plan : (s.plan as any).name,
+            cell: (s: PaymentRecord) => planName(s.plan),
             },
           ]
         : [
             {
               header: "Type",
-              cell: (d: any) => d.reason ?? "Donation",
+            cell: (d: PaymentRecord) => d.message || "Donation",
             },
           ]),
     {
       header: "User",
-      cell: (r: any) => (
+      cell: (r: PaymentRecord) => (
         <span className="font-medium text-gray-700 truncate max-w-[150px] block">
           {getRecordUserName(r)}
         </span>
@@ -308,15 +328,15 @@ export default function PaymentsPage() {
     },
     {
       header: "Amount",
-      cell: (r: any) => (
+      cell: (r: PaymentRecord) => (
         <span className="font-semibold text-gray-900">
-          ETB {Number(r.amount ?? 0).toLocaleString()}
+          {r.currency ?? "ETB"} {Number(r.amount ?? 0).toLocaleString()}
         </span>
       ),
     },
     {
       header: "Status",
-      cell: (r: any) => {
+      cell: (r: PaymentRecord) => {
         const status = (r.status ?? r.paymentStatus ?? "")
           .toString()
           .toLowerCase();
@@ -328,6 +348,7 @@ export default function PaymentsPage() {
           active: "green",
           cancelled: "gray",
           expired: "gray",
+          abandoned: "gray",
         };
         return (
           <Badge variant={v[status] ?? "gray"}>
@@ -338,7 +359,7 @@ export default function PaymentsPage() {
     },
     {
       header: "Payment Ref",
-      cell: (r: any) => (
+      cell: (r: PaymentRecord) => (
         <span className="font-mono text-xs text-gray-400">
           {r.paymentRef ?? "—"}
         </span>
@@ -346,16 +367,16 @@ export default function PaymentsPage() {
     },
     {
       header: "Paid At",
-      cell: (r: any) =>
-        (r.paidAt ?? r.paid_at) ? (
-          new Date(r.paidAt ?? r.paid_at).toLocaleString()
+      cell: (r: PaymentRecord) =>
+        (r.paidAt ?? r.paid_at ?? r.startDate) ? (
+          new Date(String(r.paidAt ?? r.paid_at ?? r.startDate)).toLocaleString()
         ) : (
           <span className="text-gray-400">—</span>
         ),
     },
     {
       header: "Created",
-      cell: (p: any) =>
+      cell: (p: PaymentRecord) =>
         p.createdAt ? (
           new Date(p.createdAt).toLocaleDateString()
         ) : (
@@ -404,6 +425,7 @@ export default function PaymentsPage() {
               <option value="completed">Completed</option>
               <option value="pending">Pending</option>
               <option value="failed">Failed</option>
+              <option value="abandoned">Abandoned</option>
               <option value="active">Active</option>
               <option value="expired">Expired</option>
               <option value="cancelled">Cancelled</option>

@@ -46,15 +46,16 @@ export default function SubscriptionPlansPage() {
   }
 
   async function handleSave() {
-    if (!name || !price || !durationDays)
-      return toast.error("Name, price, and duration are required");
+    if (!name.trim() || !Number.isFinite(Number(price)) || Number(price) <= 0 ||
+      !Number.isInteger(Number(durationDays)) || Number(durationDays) < 1)
+      return toast.error("Enter a name, positive price, and whole number of days");
     setSaving(true);
     try {
       const res = await api.post("/api/subscription/plans/create", {
-        name,
+        name: name.trim(),
         price: Number(price),
         durationDays: Number(durationDays),
-        ...(description ? { description } : {}),
+        ...(description.trim() ? { description: description.trim() } : {}),
       });
       if (res.data?.success === false)
         throw new Error(res.data?.message ?? "Failed");

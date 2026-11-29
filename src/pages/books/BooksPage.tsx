@@ -62,24 +62,27 @@ export default function BooksPage() {
     setAuthor(b.author);
     setPrice(String(b.price));
     setCategory(b.category);
-    setDescription(b.description);
+    setDescription(b.description ?? "");
     setCoverFile(null);
     setBookFile(null);
     setModalOpen(true);
   }
 
   async function handleSave() {
-    if (!title || !author || !price || !category || !description) {
+    if (!title.trim() || !author.trim() || !category.trim() || !description.trim() ||
+      !Number.isFinite(Number(price)) || Number(price) <= 0) {
       return toast.error("Fill all required fields");
     }
+    if (!editing && (!coverFile || !bookFile))
+      return toast.error("Cover image and book file are required");
     setSaving(true);
     try {
       const fd = new FormData();
-      fd.append("title", title);
-      fd.append("author", author);
+      fd.append("title", title.trim());
+      fd.append("author", author.trim());
       fd.append("price", price);
-      fd.append("category", category);
-      fd.append("description", description);
+      fd.append("category", category.trim());
+      fd.append("description", description.trim());
       if (coverFile) fd.append("coverImage", coverFile);
       if (bookFile) fd.append("file", bookFile);
 
@@ -87,8 +90,6 @@ export default function BooksPage() {
         await api.put(`/api/books/update/${editing._id}`, fd);
         toast.success("Book updated");
       } else {
-        if (!coverFile || !bookFile)
-          return toast.error("Cover image and book file are required");
         await api.post("/api/books/create", fd);
         toast.success("Book created");
       }

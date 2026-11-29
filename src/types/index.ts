@@ -62,6 +62,8 @@ export interface Event {
   location: string;
   cover_image?: string;
   registration_count: number;
+  capacity?: number | null;
+  manually_full?: boolean;
   is_full: boolean;
   allows_registration: boolean;
   createdAt: string;

@@ -2,7 +2,7 @@ import axios from "axios";
 import { auth } from "../lib/firebase";
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || "http://localhost:5000",
+  baseURL: import.meta.env.VITE_API_BASE_URL || "https://app.mfni.church",
 });
 
 // Attach a fresh Firebase ID token on every request
@@ -23,13 +23,16 @@ api.interceptors.request.use(async (config) => {
 api.interceptors.response.use(
   (res) => res,
   (error) => {
-    // Only handle authentication redirect, no toast or user-facing error messages
-    if (error.response?.status === 401) {
+    const isLoginRequest = error.config?.url?.includes("/auth/session");
+    const isLoginPage = window.location.pathname === "/login";
+
+    // Only redirect if 401 happened while browsing authenticated routes
+    if (error.response?.status === 401 && !isLoginRequest && !isLoginPage) {
+      void auth.signOut();
       localStorage.removeItem("admin_token");
       localStorage.removeItem("admin_user");
       window.location.href = "/login";
     }
-    // All other errors are handled in the calling code
     return Promise.reject(error);
   },
 );

@@ -58,17 +58,17 @@ export default function CategoriesPage() {
 
   async function handleSave() {
     if (!name.trim()) return toast.error("Name is required");
+    if (!editing && !imageFile) return toast.error("Image is required");
     setSaving(true);
     try {
       const fd = new FormData();
-      fd.append("name", name);
-      if (description) fd.append("description", description);
+      fd.append("name", name.trim());
+      fd.append("description", description.trim());
       if (imageFile) fd.append("image", imageFile);
       if (editing) {
         await api.put(`/api/sermons/categories/${editing._id}`, fd);
         toast.success("Category updated");
       } else {
-        if (!imageFile) return toast.error("Image is required");
         await api.post("/api/sermons/categories", fd);
         toast.success("Category created");
       }

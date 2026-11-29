@@ -40,12 +40,12 @@ export default function DashboardPage() {
       try {
         const [sermons, books, events, testimonies, plans, users] =
           await Promise.allSettled([
-            api.get("/api/sermons/all"),
+            api.get("/api/sermons/admin"),
             api.get("/api/books"),
             api.get("/api/events?limit=1"),
             api.get("/api/testimonies?limit=1"),
             api.get("/api/subscription/plans"),
-            api.get("/api/users?limit=1"),
+            api.get("/api/auth/users?limit=1"),
           ]);
 
         setStats({

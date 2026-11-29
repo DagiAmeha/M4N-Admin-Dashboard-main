@@ -61,13 +61,13 @@ function normalizeYoutubeVideoId(value: string): string {
   const input = value.trim();
   if (!input) return "";
 
-  const shortMatch = input.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/);
+  const shortMatch = input.match(/youtu\.be\/([a-zA-Z0-9_-]{11})/);
   if (shortMatch?.[1]) return shortMatch[1];
 
-  const queryMatch = input.match(/[?&]v=([a-zA-Z0-9_-]{6,})/);
+  const queryMatch = input.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
   if (queryMatch?.[1]) return queryMatch[1];
 
-  const embedMatch = input.match(/\/embed\/([a-zA-Z0-9_-]{6,})/);
+  const embedMatch = input.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
   if (embedMatch?.[1]) return embedMatch[1];
 
   return input;
@@ -86,8 +86,8 @@ export default function LiveSessionPage() {
 
   const parsedDurationMinutes = useMemo(() => {
     const minutes = Number(durationMinutes);
-    if (!Number.isFinite(minutes) || minutes <= 0) return null;
-    return Math.round(minutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return null;
+    return minutes;
   }, [durationMinutes]);
 
   const statusMeta = {
@@ -142,13 +142,13 @@ export default function LiveSessionPage() {
   async function handleStartLive() {
     const normalizedVideoId = normalizeYoutubeVideoId(youtubeVideoId);
 
-    if (!normalizedVideoId) {
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(normalizedVideoId)) {
       toast.error("Please enter a valid YouTube video ID.");
       return;
     }
 
     if (parsedDurationMinutes === null) {
-      toast.error("Please enter a valid duration in minutes.");
+      toast.error("Enter a whole number of minutes between 1 and 1440.");
       return;
     }
 
@@ -196,6 +196,7 @@ export default function LiveSessionPage() {
         res.data?.message ??
           "Live session stopped successfully. Your audience can no longer watch live.",
       );
+      await syncLiveStatus();
     } catch (error: unknown) {
       toast.error(
         getErrorMessage(

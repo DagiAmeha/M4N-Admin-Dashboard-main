@@ -40,6 +40,7 @@ export default function TestimoniesPage() {
   const [postedBy, setPostedBy] = useState("");
   const [youtubeId, setYoutubeId] = useState("");
   const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [existingImages, setExistingImages] = useState<string[]>([]);
 
   async function fetchTestimonies(p = 1) {
     setLoading(true);
@@ -71,6 +72,7 @@ export default function TestimoniesPage() {
     setPostedBy("");
     setYoutubeId("");
     setImageFiles([]);
+    setExistingImages([]);
     setModalOpen(true);
   }
 
@@ -82,20 +84,24 @@ export default function TestimoniesPage() {
     setPostedBy(t.posted_by);
     setYoutubeId(t.youtube_video_id ?? "");
     setImageFiles([]);
+    setExistingImages(t.images ?? []);
     setModalOpen(true);
   }
 
   async function handleSave() {
-    if (!title || !textContent || !postedBy)
-      return toast.error("Title, content, and posted_by are required");
+    if (title.trim().length < 3 || textContent.trim().length < 10 || !postedBy.trim())
+      return toast.error("Enter a title of at least 3 characters, content of at least 10 characters, and a posted by name");
+    if (imageFiles.length + existingImages.length > 10)
+      return toast.error("A testimony can have at most 10 images");
     setSaving(true);
     try {
       const fd = new FormData();
-      fd.append("title", title);
-      fd.append("text_content", textContent);
-      fd.append("posted_by", postedBy);
-      if (verse) fd.append("verse", verse);
-      if (youtubeId) fd.append("youtube_video_id", youtubeId);
+      fd.append("title", title.trim());
+      fd.append("text_content", textContent.trim());
+      fd.append("posted_by", postedBy.trim());
+      if (editing || verse.trim()) fd.append("verse", verse.trim());
+      if (editing || youtubeId.trim()) fd.append("youtube_video_id", youtubeId.trim());
+      if (editing) fd.append("images", JSON.stringify(existingImages));
       imageFiles.forEach((f) => fd.append("images", f));
 
       if (editing) {
@@ -270,6 +276,19 @@ export default function TestimoniesPage() {
                 : undefined
             }
           />
+          {editing && existingImages.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {existingImages.map((image) => (
+                <div key={image} className="relative">
+                  <img src={image} alt="Existing testimony" className="h-16 w-16 rounded object-cover" />
+                  <button type="button" onClick={() => setExistingImages((images) => images.filter((item) => item !== image))}
+                    className="absolute -right-2 -top-2 rounded-full bg-red-600 px-1.5 text-white" aria-label="Remove image">
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
           <Button

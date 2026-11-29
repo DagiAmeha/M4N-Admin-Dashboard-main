@@ -18,7 +18,7 @@ export default function UsersPage() {
   async function fetchUsers(p = 1) {
     setLoading(true);
     try {
-      const res = await api.get(`/api/users?page=${p}&limit=20`);
+      const res = await api.get(`/api/auth/users?page=${p}&limit=20`);
       const data = res.data;
       setUsers(data.data);
       if (data.pagination) {
