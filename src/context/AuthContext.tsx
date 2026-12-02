@@ -3,6 +3,7 @@ import {
   useContext,
   useState,
   useEffect,
+  useRef,
   type ReactNode,
 } from "react";
 import {
@@ -13,114 +14,94 @@ import {
 } from "firebase/auth";
 import { auth } from "../lib/firebase";
 import api from "../api/axios";
+import { signInErrorMessage, UserFacingError } from "../api/errors";
 import type { User } from "../types";
 
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
+  sessionError: string;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function getFirebaseSignInErrorMessage(error: unknown): string {
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: string }).code)
-      : "";
-
-  switch (code) {
-    case "auth/invalid-email":
-      return "Please enter a valid email address.";
-    case "auth/user-disabled":
-      return "This account has been disabled. Please contact support.";
-    case "auth/invalid-credential":
-    case "auth/user-not-found":
-    case "auth/wrong-password":
-      return "Incorrect email or password. Please try again.";
-    case "auth/too-many-requests":
-      return "Too many failed attempts. Please wait a few minutes and try again.";
-    case "auth/network-request-failed":
-      return "Network issue detected. Check your internet connection and try again.";
-    default:
-      return "Unable to sign in right now. Please try again.";
+async function getAdminProfile(firebaseUser: FirebaseUser): Promise<User> {
+  const idToken = await firebaseUser.getIdToken();
+  const { data } = await api.post<{ user?: User; data?: User }>("/api/auth/session", { idToken });
+  const profile = data.user ?? data.data;
+  if (!profile || (profile.role !== "admin" && profile.is_admin !== true)) {
+    throw new UserFacingError("Admin access is required.");
   }
+  return profile;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+  const signingIn = useRef(false);
 
-  async function getAdminProfile(fbUser: FirebaseUser): Promise<User> {
-    const token = await fbUser.getIdToken();
-    const res = await api.post("/api/auth/session", { idToken: token });
-    const profile: User = res.data?.user ?? res.data?.data;
-    if (!profile || (profile.role !== "admin" && !profile.is_admin)) {
-      throw new Error("Access denied. Admin account required.");
-    }
-    localStorage.setItem("admin_token", token);
-    localStorage.setItem("admin_user", JSON.stringify(profile));
-    return profile;
-  }
-
-  // Keep token fresh whenever Firebase refreshes it
   useEffect(() => {
+    // Firebase manages session persistence and supplies the current ID token.
+    localStorage.removeItem("admin_token");
+    localStorage.removeItem("admin_user");
     let active = true;
-    const unsubscribe = onAuthStateChanged(
-      auth,
-      async (fbUser: FirebaseUser | null) => {
-        if (fbUser) {
-          try {
-            const profile = await getAdminProfile(fbUser);
-            if (active) setUser(profile);
-          } catch {
-            if (active) setUser(null);
-            localStorage.removeItem("admin_user");
-            localStorage.removeItem("admin_token");
-            await signOut(auth);
-          }
-        } else {
-          localStorage.removeItem("admin_token");
-          localStorage.removeItem("admin_user");
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!active || signingIn.current) return;
+      if (!firebaseUser) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const profile = await getAdminProfile(firebaseUser);
+        if (active && auth.currentUser?.uid === firebaseUser.uid) setUser(profile);
+      } catch (error) {
+        if (active && auth.currentUser?.uid === firebaseUser.uid) {
           setUser(null);
+          setSessionError(signInErrorMessage(error));
+          await signOut(auth).catch(() => undefined);
         }
+      } finally {
         if (active) setLoading(false);
-      },
-    );
+      }
+    });
     return () => { active = false; unsubscribe(); };
   }, []);
 
   async function login(email: string, password: string) {
-    // 1. Firebase sign-in
-    let credential;
+    signingIn.current = true;
+    setSessionError("");
     try {
-      credential = await signInWithEmailAndPassword(auth, email, password);
-    } catch (error: unknown) {
-      throw new Error(getFirebaseSignInErrorMessage(error));
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      try {
+        const profile = await getAdminProfile(credential.user);
+        if (auth.currentUser?.uid !== credential.user.uid) {
+          throw new UserFacingError("Sign-in ended. Try again.");
+        }
+        setUser(profile);
+      } catch (error) {
+        if (auth.currentUser?.uid === credential.user.uid) {
+          await signOut(auth).catch(() => undefined);
+        }
+        setUser(null);
+        throw error;
+      }
+    } finally {
+      signingIn.current = false;
     }
-
-    let profile: User;
-    try {
-      profile = await getAdminProfile(credential.user);
-    } catch (error) {
-      await signOut(auth);
-      localStorage.removeItem("admin_token");
-      localStorage.removeItem("admin_user");
-      throw error;
-    }
-    setUser(profile);
   }
 
   async function logout() {
     await signOut(auth);
-    localStorage.removeItem("admin_token");
-    localStorage.removeItem("admin_user");
     setUser(null);
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, sessionError, login, logout }}>
       {children}
     </AuthContext.Provider>
   );
@@ -128,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
-  return ctx;
+  const context = useContext(AuthContext);
+  if (!context) throw new Error("useAuth must be used inside AuthProvider");
+  return context;
 }

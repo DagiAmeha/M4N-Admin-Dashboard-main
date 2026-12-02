@@ -35,6 +35,7 @@ export interface Sermon {
   category: Category | string;
   cover_image: string;
   audio_file?: string;
+  audio_needs_upload?: boolean;
   is_premium: boolean;
   createdAt: string;
   updatedAt: string;

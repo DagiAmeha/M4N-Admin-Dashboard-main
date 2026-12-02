@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Plus, Pencil, Trash2, Star } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import api from "../../api/axios";
+import { apiErrorMessage } from "../../api/errors";
+import useApiQuery from "../../api/useApiQuery";
+import { requiredText, validateFile } from "../../lib/validation";
+import { useFieldErrors } from "../../lib/useFieldErrors";
 import type { Category } from "../../types";
 import Table from "../../components/ui/Table";
 import Button from "../../components/ui/Button";
@@ -12,8 +16,8 @@ import FileUpload from "../../components/ui/FileUpload";
 import toast from "react-hot-toast";
 
 export default function CategoriesPage() {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  const list = useApiQuery<{ data: Category[] }>("/api/sermons/categories", "Couldn’t load categories.");
+  const categories = list.data?.data ?? [];
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Category | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
@@ -24,23 +28,10 @@ export default function CategoriesPage() {
   const [description, setDescription] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
 
-  async function fetchCategories() {
-    setLoading(true);
-    try {
-      const res = await api.get("/api/sermons/categories");
-      setCategories(res.data?.data ?? res.data ?? []);
-    } catch {
-      toast.error("Failed to load categories");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    fetchCategories();
-  }, []);
+  const { errors, check, clear, reset } = useFieldErrors<"name" | "image">();
 
   function openCreate() {
+    reset();
     setEditing(null);
     setName("");
     setDescription("");
@@ -49,6 +40,7 @@ export default function CategoriesPage() {
   }
 
   function openEdit(cat: Category) {
+    reset();
     setEditing(cat);
     setName(cat.name);
     setDescription(cat.description ?? "");
@@ -56,9 +48,16 @@ export default function CategoriesPage() {
     setModalOpen(true);
   }
 
-  async function handleSave() {
-    if (!name.trim()) return toast.error("Name is required");
-    if (!editing && !imageFile) return toast.error("Image is required");
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const normalizedName = name.trim().toLowerCase();
+    const duplicate = categories.some((category) =>
+      category._id !== editing?._id && category.name.toLowerCase() === normalizedName);
+    if (!check(event.currentTarget, {
+      name: requiredText(name, "a name") ?? (duplicate ? "This name already exists." : undefined),
+      image: validateFile(imageFile, "image", !editing),
+    })) return;
     setSaving(true);
     try {
       const fd = new FormData();
@@ -73,30 +72,24 @@ export default function CategoriesPage() {
         toast.success("Category created");
       }
       setModalOpen(false);
-      fetchCategories();
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to save";
-      toast.error(msg);
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t save the category."));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       await api.delete(`/api/sermons/categories/${deleteTarget._id}`);
       toast.success("Category deleted");
       setDeleteTarget(null);
-      fetchCategories();
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to delete";
-      toast.error(msg);
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t delete the category."));
     } finally {
       setDeleting(false);
     }
@@ -124,7 +117,9 @@ export default function CategoriesPage() {
 
       <Table
         keyExtractor={(c) => c._id}
-        loading={loading}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
         data={categories}
         emptyMessage="No categories yet"
         columns={[
@@ -157,12 +152,13 @@ export default function CategoriesPage() {
             header: "Actions",
             cell: (c) => (
               <div className="flex items-center gap-2">
-                <Button variant="ghost" size="sm" onClick={() => openEdit(c)}>
+                <Button variant="ghost" size="sm" aria-label={`Edit ${c.name}`} onClick={() => openEdit(c)}>
                   <Pencil size={14} />
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label={`Delete ${c.name}`}
                   onClick={() => setDeleteTarget(c)}
                 >
                   <Trash2 size={14} className="text-red-500" />
@@ -175,31 +171,36 @@ export default function CategoriesPage() {
 
       <Modal
         open={modalOpen}
+        busy={saving}
         onClose={() => setModalOpen(false)}
         title={editing ? "Edit Category" : "New Category"}
       >
-        <div className="space-y-4">
-          <Input
-            label="Name *"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Faith & Prayer"
-          />
-          <Textarea
-            label="Description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Optional description"
-          />
-          <FileUpload
-            label={editing ? "Image (leave empty to keep current)" : "Image *"}
-            accept="image/*"
-            onChange={setImageFile}
-            current={
-              imageFile?.name ??
-              (editing?.imageUrl ? "Current image" : undefined)
-            }
-          />
+        <form onSubmit={handleSave} noValidate className="space-y-4">
+          <fieldset disabled={saving} className="space-y-4">
+            <Input
+              label="Name *"
+              required
+              value={name}
+              error={errors.name}
+              onChange={(e) => { setName(e.target.value); clear("name"); }}
+              placeholder="e.g. Faith & Prayer"
+            />
+            <Textarea
+              label="Description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Optional description"
+            />
+            <FileUpload
+              label="Category image"
+              kind="image"
+              value={imageFile}
+              required={!editing}
+              error={errors.image}
+              onChange={(file) => { setImageFile(file); clear("image"); }}
+              current={editing?.imageUrl ? "Keep current image" : undefined}
+            />
+          </fieldset>
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end sm:gap-3">
             <Button
               variant="secondary"
@@ -208,11 +209,11 @@ export default function CategoriesPage() {
             >
               Cancel
             </Button>
-            <Button onClick={handleSave} disabled={saving}>
+            <Button type="submit" disabled={saving}>
               {saving ? "Saving…" : "Save"}
             </Button>
           </div>
-        </div>
+        </form>
       </Modal>
 
       <ConfirmDialog
@@ -220,7 +221,7 @@ export default function CategoriesPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         loading={deleting}
-        message={`Delete category "${deleteTarget?.name}"? This will fail if sermons are using it.`}
+        message={`Delete “${deleteTarget?.name}”? Move any sermons in this category first.`}
       />
     </div>
   );

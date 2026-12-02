@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   Mic2,
   BookOpen,
@@ -11,112 +10,65 @@ import {
 import { Link } from "react-router-dom";
 import StatsCard from "../components/ui/StatsCard";
 import { useAuth } from "../context/AuthContext";
-import api from "../api/axios";
+import useApiQuery from "../api/useApiQuery";
+import ErrorNotice from "../components/ui/ErrorNotice";
 import YearlyPerformanceDashboard from "../components/dashboard/YearlyPerformanceDashboard";
 
-interface Stats {
-  sermons: number;
-  books: number;
-  events: number;
-  testimonies: number;
-  users: number;
-  plans: number;
+interface CountResponse {
+  data?: unknown[];
+  pagination?: { total: number };
+}
+
+function readCount(response: CountResponse | undefined) {
+  return response?.pagination?.total ?? response?.data?.length ?? "—";
 }
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const [stats, setStats] = useState<Stats>({
-    sermons: 0,
-    books: 0,
-    events: 0,
-    testimonies: 0,
-    users: 0,
-    plans: 0,
-  });
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function load() {
-      try {
-        const [sermons, books, events, testimonies, plans, users] =
-          await Promise.allSettled([
-            api.get("/api/sermons/admin"),
-            api.get("/api/books"),
-            api.get("/api/events?limit=1"),
-            api.get("/api/testimonies?limit=1"),
-            api.get("/api/subscription/plans"),
-            api.get("/api/auth/users?limit=1"),
-          ]);
-
-        setStats({
-          sermons:
-            sermons.status === "fulfilled"
-              ? (sermons.value.data?.data?.length ?? 0)
-              : 0,
-          books:
-            books.status === "fulfilled"
-              ? (books.value.data?.data?.length ?? 0)
-              : 0,
-          events:
-            events.status === "fulfilled"
-              ? (events.value.data?.pagination?.total ??
-                events.value.data?.length ??
-                0)
-              : 0,
-          testimonies:
-            testimonies.status === "fulfilled"
-              ? (testimonies.value.data?.pagination?.total ?? 0)
-              : 0,
-          users:
-            users.status === "fulfilled"
-              ? (users.value.data?.pagination?.total ?? 0)
-              : 0,
-          plans:
-            plans.status === "fulfilled"
-              ? (plans.value.data?.data?.length ?? 0)
-              : 0,
-        });
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, []);
+  const sermons = useApiQuery<CountResponse>("/api/sermons/admin", "Couldn’t load sermons.");
+  const books = useApiQuery<CountResponse>("/api/books", "Couldn’t load books.");
+  const events = useApiQuery<CountResponse>("/api/events?limit=1", "Couldn’t load events.");
+  const testimonies = useApiQuery<CountResponse>("/api/testimonies?limit=1", "Couldn’t load testimonies.");
+  const users = useApiQuery<CountResponse>("/api/auth/users?limit=1", "Couldn’t load users.");
+  const plans = useApiQuery<CountResponse>("/api/subscription/plans", "Couldn’t load plans.");
+  const queries = [sermons, books, events, testimonies, users, plans];
+  const loading = queries.some((query) => query.loading);
+  const failed = queries.filter((query) => query.error);
 
   const cards = [
     {
       label: "Sermons",
-      value: stats.sermons,
+      value: readCount(sermons.data),
       icon: Mic2,
       color: "indigo" as const,
     },
     {
       label: "Books",
-      value: stats.books,
+      value: readCount(books.data),
       icon: BookOpen,
       color: "blue" as const,
     },
     {
       label: "Events",
-      value: stats.events,
+      value: readCount(events.data),
       icon: Calendar,
       color: "green" as const,
     },
     {
       label: "Testimonies",
-      value: stats.testimonies,
+      value: readCount(testimonies.data),
       icon: MessageSquareHeart,
       color: "pink" as const,
     },
     {
       label: "Registered Users",
-      value: stats.users,
+      value: readCount(users.data),
       icon: Users,
       color: "orange" as const,
     },
     {
-      label: "Subscription Plans",
-      value: stats.plans,
+      label: "Active plans",
+      value: readCount(plans.data),
       icon: CreditCard,
       color: "purple" as const,
     },
@@ -149,20 +101,21 @@ export default function DashboardPage() {
             <h1 className="text-lg font-bold sm:text-xl">
               Welcome back, {user?.username ?? "Admin"}!
             </h1>
-            <p className="mt-0.5 text-xs text-indigo-200 sm:text-sm">
-              Here's what's happening with your church platform.
-            </p>
           </div>
-        </div>
-        <div className="hidden items-center gap-2 rounded-full border border-white/30 bg-white/20 px-4 py-1.5 text-sm font-semibold lg:flex">
-          <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
-          Live Dashboard
         </div>
       </div>
 
       <YearlyPerformanceDashboard />
 
       {/* Stats */}
+      {failed.length > 0 && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+          <ErrorNotice
+            message="Some counts couldn’t load."
+            onRetry={() => failed.forEach((query) => query.reload())}
+          />
+        </div>
+      )}
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (

@@ -66,11 +66,15 @@ export default function Sidebar({ className = "", onNavigate }: SidebarProps) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  function handleLogout() {
-    logout();
-    navigate("/login");
-    toast.success("Logged out");
-    onNavigate?.();
+  async function handleLogout() {
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+      toast.success("Signed out");
+      onNavigate?.();
+    } catch {
+      toast.error("Couldn’t sign out. Try again.");
+    }
   }
 
   return (

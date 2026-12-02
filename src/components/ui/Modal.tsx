@@ -6,6 +6,7 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
+  busy?: boolean;
   size?: "md" | "lg" | "xl";
 }
 
@@ -20,15 +21,17 @@ export default function Modal({
   onClose,
   title,
   children,
+  busy = false,
   size = "lg",
 }: ModalProps) {
   useEffect(() => {
+    if (!open || busy) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [onClose]);
+  }, [onClose, open, busy]);
 
   if (!open) return null;
 
@@ -37,9 +40,10 @@ export default function Modal({
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
+      aria-busy={busy}
       aria-label={title}
     >
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/50" onClick={busy ? undefined : onClose} />
       <div
         className={`relative flex max-h-[85vh] w-full flex-col rounded-xl bg-white shadow-2xl sm:max-h-[90vh] ${sizes[size]}`}
       >
@@ -48,6 +52,9 @@ export default function Modal({
             {title}
           </h2>
           <button
+            type="button"
+            aria-label="Close dialog"
+            disabled={busy}
             onClick={onClose}
             className="text-gray-400 hover:text-gray-600 transition-colors"
           >

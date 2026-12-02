@@ -19,7 +19,7 @@ export default function ConfirmDialog({
   loading,
 }: ConfirmDialogProps) {
   return (
-    <Modal open={open} onClose={onClose} title={title} size="md">
+    <Modal open={open} onClose={onClose} title={title} size="md" busy={loading}>
       <p className="text-gray-600 text-sm">{message}</p>
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
         <Button variant="secondary" onClick={onClose} disabled={loading}>

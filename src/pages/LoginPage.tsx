@@ -1,8 +1,9 @@
 import { useState, type FormEvent, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { Mail, Lock, LogIn } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import toast from "react-hot-toast";
+import { signInErrorMessage } from "../api/errors";
+import { useFieldErrors } from "../lib/useFieldErrors";
 
 /* ── floating gold particles ── */
 interface Particle {
@@ -75,29 +76,30 @@ function AnimatedDivider() {
 }
 
 export default function LoginPage() {
-  const { login, user } = useAuth();
-  const navigate = useNavigate();
+  const { login, user, loading: restoringSession, sessionError } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [signInError, setSignInError] = useState("");
+  const { errors, check, clear } = useFieldErrors<"email" | "password">();
   const cardRef = useRef<HTMLDivElement>(null);
 
-  if (user) {
-    navigate("/", { replace: true });
-    return null;
-  }
+  if (user) return <Navigate to="/" replace />;
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading || restoringSession) return;
+    setSignInError("");
+    const address = email.trim();
+    if (!check(event.currentTarget, {
+      email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) ? undefined : "Enter a valid email address.",
+      password: password ? undefined : "Enter your password.",
+    })) return;
     setLoading(true);
     try {
-      await login(email, password);
-      navigate("/", { replace: true });
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? (err instanceof Error ? err.message : "Login failed");
-      toast.error(msg);
+      await login(address, password);
+    } catch (error) {
+      setSignInError(signInErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -329,11 +331,11 @@ export default function LoginPage() {
                 </p>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form onSubmit={handleSubmit} noValidate className="space-y-5">
                 {/* Email */}
                 <div style={{ animation: "fadeInUp 0.6s 0.55s both" }}>
-                  <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
-                    Email Address
+                  <label htmlFor="admin-email" className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+                    Email address
                   </label>
                   <div className="relative">
                     <Mail
@@ -341,19 +343,29 @@ export default function LoginPage() {
                       className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-600 pointer-events-none"
                     />
                     <input
+                      id="admin-email"
                       type="email"
+                      autoComplete="username"
                       required
+                      disabled={loading}
+                      aria-invalid={Boolean(errors.email)}
+                      aria-describedby={errors.email ? "admin-email-error" : undefined}
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        clear("email");
+                        setSignInError("");
+                      }}
                       className="w-full bg-black/50 border border-gray-800 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-yellow-700 focus:ring-1 focus:ring-yellow-800 transition-all duration-300"
                       placeholder="admin@church.com"
                     />
                   </div>
+                  {errors.email && <p id="admin-email-error" className="mt-1 text-xs text-red-300">{errors.email}</p>}
                 </div>
 
                 {/* Password */}
                 <div style={{ animation: "fadeInUp 0.6s 0.7s both" }}>
-                  <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+                  <label htmlFor="admin-password" className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
                     Password
                   </label>
                   <div className="relative">
@@ -362,21 +374,34 @@ export default function LoginPage() {
                       className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-600 pointer-events-none"
                     />
                     <input
+                      id="admin-password"
                       type="password"
+                      autoComplete="current-password"
                       required
+                      disabled={loading}
+                      aria-invalid={Boolean(errors.password)}
+                      aria-describedby={errors.password ? "admin-password-error" : undefined}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(event) => {
+                        setPassword(event.target.value);
+                        clear("password");
+                        setSignInError("");
+                      }}
                       className="w-full bg-black/50 border border-gray-800 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-yellow-700 focus:ring-1 focus:ring-yellow-800 transition-all duration-300"
                       placeholder="••••••••"
                     />
                   </div>
+                  {errors.password && <p id="admin-password-error" className="mt-1 text-xs text-red-300">{errors.password}</p>}
                 </div>
 
+                {(signInError || sessionError) && (
+                  <p role="alert" className="text-sm text-red-300">{signInError || sessionError}</p>
+                )}
                 {/* Submit */}
                 <div style={{ animation: "fadeInUp 0.6s 0.85s both" }}>
                   <button
                     type="submit"
-                    disabled={loading}
+                    disabled={loading || restoringSession}
                     className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold text-black transition-all duration-300 disabled:opacity-60 disabled:cursor-not-allowed mt-2 hover:scale-[1.02] active:scale-[0.98]"
                     style={{
                       background: loading
@@ -395,7 +420,7 @@ export default function LoginPage() {
                     ) : (
                       <>
                         <LogIn size={16} />
-                        Sign In
+                        Sign in
                       </>
                     )}
                   </button>

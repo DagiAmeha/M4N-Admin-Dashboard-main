@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Plus, CreditCard } from "lucide-react";
 import PageHeader from "../../../components/ui/PageHeader";
 import api from "../../../api/axios";
+import { apiErrorMessage } from "../../../api/errors";
+import useApiQuery from "../../../api/useApiQuery";
+import { positivePrice, requiredText, wholeNumber } from "../../../lib/validation";
+import { useFieldErrors } from "../../../lib/useFieldErrors";
 import type { SubscriptionPlan } from "../../../types";
 import Table from "../../../components/ui/Table";
 import Button from "../../../components/ui/Button";
@@ -11,8 +15,10 @@ import Badge from "../../../components/ui/Badge";
 import toast from "react-hot-toast";
 
 export default function SubscriptionPlansPage() {
-  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
-  const [loading, setLoading] = useState(true);
+  const list = useApiQuery<{ data: SubscriptionPlan[] }>(
+    "/api/subscription/plans", "Couldn’t load plans.",
+  );
+  const plans = list.data?.data ?? [];
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -21,23 +27,10 @@ export default function SubscriptionPlansPage() {
   const [durationDays, setDurationDays] = useState("");
   const [description, setDescription] = useState("");
 
-  async function fetchPlans() {
-    setLoading(true);
-    try {
-      const res = await api.get("/api/subscription/plans");
-      setPlans(res.data?.data ?? res.data ?? []);
-    } catch {
-      toast.error("Failed to load plans");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    fetchPlans();
-  }, []);
+  const { errors, check, clear, reset } = useFieldErrors<"name" | "price" | "durationDays">();
 
   function openCreate() {
+    reset();
     setName("");
     setPrice("");
     setDurationDays("");
@@ -45,28 +38,29 @@ export default function SubscriptionPlansPage() {
     setModalOpen(true);
   }
 
-  async function handleSave() {
-    if (!name.trim() || !Number.isFinite(Number(price)) || Number(price) <= 0 ||
-      !Number.isInteger(Number(durationDays)) || Number(durationDays) < 1)
-      return toast.error("Enter a name, positive price, and whole number of days");
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const amount = positivePrice(price);
+    const days = wholeNumber(durationDays);
+    if (!check(event.currentTarget, {
+      name: requiredText(name, "a plan name"),
+      price: amount === null ? "Enter a price above 0." : undefined,
+      durationDays: days === null ? "Enter a whole number of days." : undefined,
+    }) || amount === null || days === null) return;
     setSaving(true);
     try {
-      const res = await api.post("/api/subscription/plans/create", {
+      await api.post("/api/subscription/plans/create", {
         name: name.trim(),
-        price: Number(price),
-        durationDays: Number(durationDays),
+        price: amount,
+        durationDays: days,
         ...(description.trim() ? { description: description.trim() } : {}),
       });
-      if (res.data?.success === false)
-        throw new Error(res.data?.message ?? "Failed");
       toast.success("Plan created");
       setModalOpen(false);
-      fetchPlans();
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to create plan";
-      toast.error(msg);
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t create the plan."));
     } finally {
       setSaving(false);
     }
@@ -76,7 +70,7 @@ export default function SubscriptionPlansPage() {
     <div>
       <PageHeader
         title="Subscription Plans"
-        subtitle="Manage premium access tiers"
+        subtitle="Create and view active plans"
         icon={CreditCard}
         color="bg-purple-600"
         count={plans.length}
@@ -94,7 +88,9 @@ export default function SubscriptionPlansPage() {
 
       <Table
         keyExtractor={(p) => p._id}
-        loading={loading}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
         data={plans}
         emptyMessage="No subscription plans yet"
         columns={[
@@ -131,50 +127,61 @@ export default function SubscriptionPlansPage() {
 
       <Modal
         open={modalOpen}
+        busy={saving}
         onClose={() => setModalOpen(false)}
         title="New Subscription Plan"
       >
-        <div className="space-y-4">
-          <Input
-            label="Plan Name *"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Monthly Premium"
-          />
-          <Input
-            label="Price (ETB) *"
-            type="number"
-            min="0"
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-          />
-          <Input
-            label="Duration (days) *"
-            type="number"
-            min="1"
-            value={durationDays}
-            onChange={(e) => setDurationDays(e.target.value)}
-            placeholder="e.g. 30"
-          />
-          <Textarea
-            label="Description (optional)"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={3}
-          />
-        </div>
-        <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
-          <Button
-            variant="secondary"
-            onClick={() => setModalOpen(false)}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? "Saving…" : "Create Plan"}
-          </Button>
-        </div>
+        <form onSubmit={handleSave} noValidate>
+          <fieldset disabled={saving} className="space-y-4">
+            <Input
+              label="Plan Name *"
+              required
+              value={name}
+              error={errors.name}
+              onChange={(e) => { setName(e.target.value); clear("name"); }}
+              placeholder="e.g. Monthly Premium"
+            />
+            <Input
+              label="Price (ETB) *"
+              required
+              type="number"
+              min="0"
+              step="any"
+              value={price}
+              error={errors.price}
+              onChange={(e) => { setPrice(e.target.value); clear("price"); }}
+            />
+            <Input
+              label="Duration (days) *"
+              required
+              type="number"
+              min="1"
+              step="1"
+              value={durationDays}
+              error={errors.durationDays}
+              onChange={(e) => { setDurationDays(e.target.value); clear("durationDays"); }}
+              placeholder="e.g. 30"
+            />
+            <Textarea
+              label="Description (optional)"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={3}
+            />
+          </fieldset>
+          <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
+            <Button
+              variant="secondary"
+              onClick={() => setModalOpen(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Create Plan"}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

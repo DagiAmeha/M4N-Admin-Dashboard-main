@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Plus, Pencil, Trash2, BookOpen } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import api from "../../api/axios";
+import { apiErrorMessage } from "../../api/errors";
+import useApiQuery from "../../api/useApiQuery";
+import { positivePrice, requiredText, validateFile } from "../../lib/validation";
+import { useFieldErrors } from "../../lib/useFieldErrors";
 import type { Book } from "../../types";
 import Table from "../../components/ui/Table";
 import Button from "../../components/ui/Button";
@@ -12,8 +16,8 @@ import FileUpload from "../../components/ui/FileUpload";
 import toast from "react-hot-toast";
 
 export default function BooksPage() {
-  const [books, setBooks] = useState<Book[]>([]);
-  const [loading, setLoading] = useState(true);
+  const list = useApiQuery<{ data: Book[] }>("/api/books", "Couldn’t load books.");
+  const books = list.data?.data ?? [];
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Book | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Book | null>(null);
@@ -28,23 +32,12 @@ export default function BooksPage() {
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [bookFile, setBookFile] = useState<File | null>(null);
 
-  async function fetchBooks() {
-    setLoading(true);
-    try {
-      const res = await api.get("/api/books");
-      setBooks(res.data?.data ?? res.data ?? []);
-    } catch {
-      toast.error("Failed to load books");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    fetchBooks();
-  }, []);
+  const { errors, check, clear, reset } = useFieldErrors<
+    "title" | "author" | "price" | "category" | "description" | "cover" | "file"
+  >();
 
   function openCreate() {
+    reset();
     setEditing(null);
     setTitle("");
     setAuthor("");
@@ -57,6 +50,7 @@ export default function BooksPage() {
   }
 
   function openEdit(b: Book) {
+    reset();
     setEditing(b);
     setTitle(b.title);
     setAuthor(b.author);
@@ -68,19 +62,24 @@ export default function BooksPage() {
     setModalOpen(true);
   }
 
-  async function handleSave() {
-    if (!title.trim() || !author.trim() || !category.trim() || !description.trim() ||
-      !Number.isFinite(Number(price)) || Number(price) <= 0) {
-      return toast.error("Fill all required fields");
-    }
-    if (!editing && (!coverFile || !bookFile))
-      return toast.error("Cover image and book file are required");
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    if (!check(event.currentTarget, {
+      title: requiredText(title, "a title"),
+      author: requiredText(author, "an author"),
+      price: positivePrice(price) === null ? "Enter a price above 0." : undefined,
+      category: requiredText(category, "a category"),
+      description: requiredText(description, "a description"),
+      cover: validateFile(coverFile, "image", !editing),
+      file: validateFile(bookFile, "pdf", !editing),
+    })) return;
     setSaving(true);
     try {
       const fd = new FormData();
       fd.append("title", title.trim());
       fd.append("author", author.trim());
-      fd.append("price", price);
+      fd.append("price", price.trim());
       fd.append("category", category.trim());
       fd.append("description", description.trim());
       if (coverFile) fd.append("coverImage", coverFile);
@@ -94,27 +93,24 @@ export default function BooksPage() {
         toast.success("Book created");
       }
       setModalOpen(false);
-      fetchBooks();
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to save";
-      toast.error(msg);
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t save the book."));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       await api.delete(`/api/books/delete/${deleteTarget._id}`);
       toast.success("Book deleted");
       setDeleteTarget(null);
-      fetchBooks();
-    } catch {
-      toast.error("Failed to delete book");
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t delete the book."));
     } finally {
       setDeleting(false);
     }
@@ -142,7 +138,9 @@ export default function BooksPage() {
 
       <Table
         keyExtractor={(b) => b._id}
-        loading={loading}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
         data={books}
         emptyMessage="No books yet"
         columns={[
@@ -166,20 +164,17 @@ export default function BooksPage() {
           { header: "Author", cell: (b) => b.author },
           { header: "Category", cell: (b) => b.category },
           { header: "Price", cell: (b) => `ETB ${b.price.toLocaleString()}` },
-          // {
-          //   header: 'Status',
-          //   cell: (b) => b.isActive ? <Badge variant="green">Active</Badge> : <Badge variant="red">Inactive</Badge>,
-          // },
           {
             header: "Actions",
             cell: (b) => (
               <div className="flex items-center gap-2">
-                <Button variant="ghost" size="sm" onClick={() => openEdit(b)}>
+                <Button variant="ghost" size="sm" aria-label={`Edit ${b.title}`} onClick={() => openEdit(b)}>
                   <Pencil size={14} />
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label={`Delete ${b.title}`}
                   onClick={() => setDeleteTarget(b)}
                 >
                   <Trash2 size={14} className="text-red-500" />
@@ -192,72 +187,86 @@ export default function BooksPage() {
 
       <Modal
         open={modalOpen}
+        busy={saving}
         onClose={() => setModalOpen(false)}
         title={editing ? "Edit Book" : "New Book"}
         size="xl"
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Input
-            label="Title *"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="md:col-span-2"
-          />
-          <Input
-            label="Author *"
-            value={author}
-            onChange={(e) => setAuthor(e.target.value)}
-          />
-          <Input
-            label="Price (ETB) *"
-            type="number"
-            min="0"
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-          />
-          <Input
-            label="Category *"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            placeholder="e.g. Theology"
-          />
-          <Textarea
-            label="Description *"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="md:col-span-2"
-          />
-          <FileUpload
-            label={
-              editing
-                ? "Cover Image (leave empty to keep current)"
-                : "Cover Image *"
-            }
-            accept="image/*"
-            onChange={setCoverFile}
-            current={coverFile?.name}
-          />
-          <FileUpload
-            label={
-              editing ? "PDF File (leave empty to keep current)" : "PDF File *"
-            }
-            accept=".pdf,application/pdf"
-            onChange={setBookFile}
-            current={bookFile?.name}
-          />
-        </div>
-        <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
-          <Button
-            variant="secondary"
-            onClick={() => setModalOpen(false)}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
+        <form onSubmit={handleSave} noValidate>
+          <fieldset disabled={saving} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Input
+              label="Title *"
+              required
+              value={title}
+              error={errors.title}
+              onChange={(e) => { setTitle(e.target.value); clear("title"); }}
+              containerClassName="md:col-span-2"
+            />
+            <Input
+              label="Author *"
+              required
+              value={author}
+              error={errors.author}
+              onChange={(e) => { setAuthor(e.target.value); clear("author"); }}
+            />
+            <Input
+              label="Price (ETB) *"
+              required
+              type="number"
+              min="0"
+              step="any"
+              value={price}
+              error={errors.price}
+              onChange={(e) => { setPrice(e.target.value); clear("price"); }}
+            />
+            <Input
+              label="Category *"
+              required
+              value={category}
+              error={errors.category}
+              onChange={(e) => { setCategory(e.target.value); clear("category"); }}
+              placeholder="e.g. Theology"
+            />
+            <Textarea
+              label="Description *"
+              required
+              value={description}
+              error={errors.description}
+              onChange={(e) => { setDescription(e.target.value); clear("description"); }}
+              containerClassName="md:col-span-2"
+            />
+            <FileUpload
+              label="Cover image"
+              kind="image"
+              value={coverFile}
+              required={!editing}
+              error={errors.cover}
+              onChange={(file) => { setCoverFile(file); clear("cover"); }}
+              current={editing?.coverImage ? "Keep current cover" : undefined}
+            />
+            <FileUpload
+              label="Book PDF"
+              kind="pdf"
+              value={bookFile}
+              required={!editing}
+              error={errors.file}
+              onChange={(file) => { setBookFile(file); clear("file"); }}
+              current={editing ? "Keep current PDF" : undefined}
+            />
+          </fieldset>
+          <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
+            <Button
+              variant="secondary"
+              onClick={() => setModalOpen(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <ConfirmDialog

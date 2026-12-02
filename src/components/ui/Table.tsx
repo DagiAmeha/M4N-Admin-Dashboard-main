@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import ErrorNotice from "./ErrorNotice";
 
 interface Column<T> {
   header: string;
@@ -10,6 +11,8 @@ interface TableProps<T> {
   columns: Column<T>[];
   data: T[];
   loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
   emptyMessage?: string;
   keyExtractor: (row: T) => string;
 }
@@ -18,6 +21,8 @@ export default function Table<T>({
   columns,
   data,
   loading,
+  error,
+  onRetry,
   emptyMessage = "No data found",
   keyExtractor,
 }: TableProps<T>) {
@@ -43,8 +48,14 @@ export default function Table<T>({
                 <td colSpan={columns.length} className="px-4 py-14 text-center">
                   <div className="flex items-center justify-center gap-2 text-gray-400">
                     <div className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-                    <span className="text-sm">Loading...</span>
+                    <span className="text-sm" role="status">Loading…</span>
                   </div>
+                </td>
+              </tr>
+            ) : error ? (
+              <tr>
+                <td colSpan={columns.length} className="px-4 py-10 text-center">
+                  <ErrorNotice message={error} onRetry={onRetry} />
                 </td>
               </tr>
             ) : data.length === 0 ? (

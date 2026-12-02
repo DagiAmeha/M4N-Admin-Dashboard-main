@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ShoppingBag } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import api from "../../api/axios";
-import type { Purchase, Book, Subscription, Donation } from "../../types";
+import useApiQuery from "../../api/useApiQuery";
+import type { Book, SubscriptionPlan } from "../../types";
 import Table from "../../components/ui/Table";
 import Badge from "../../components/ui/Badge";
 import Pagination from "../../components/ui/Pagination";
-import toast from "react-hot-toast";
+import { Input, Select } from "../../components/ui/Input";
 
 type PaymentType = "books" | "subscriptions" | "donations";
 type SortOption = "newest" | "oldest" | "amount_desc" | "amount_asc";
@@ -20,8 +21,9 @@ type PaymentRecord = {
   paidAt?: string;
   paid_at?: string;
   startDate?: string;
-  book?: Book | string;
-  plan?: Subscription["plan"];
+  book?: Pick<Book, "title" | "coverImage"> | string | null;
+  plan?: Pick<SubscriptionPlan, "name" | "currency"> | string | null;
+  planName?: string;
   user?: { username: string; email?: string } | null;
   currency?: string;
   firstName?: string;
@@ -33,6 +35,15 @@ type PaymentColumn = { header: string; cell: (record: PaymentRecord) => ReactNod
 
 const PAGE_SIZE = 20;
 const FETCH_LIMIT = 100;
+const emptyPayments: PaymentRecord[] = [];
+const paymentSources = {
+  books: { path: "/api/purchase/all", failure: "Couldn’t load purchases." },
+  subscriptions: { path: "/api/subscription/all", failure: "Couldn’t load subscriptions." },
+  donations: { path: "/api/donations/all", failure: "Couldn’t load donations." },
+};
+const paymentStatuses = ["completed", "pending", "failed", "abandoned"];
+const subscriptionStatuses = ["active", "pending", "expired", "cancelled", "failed", "abandoned"];
+const documentId = /^[a-f0-9]{24}$/i;
 
 interface ListResponse<T> {
   data?: T[];
@@ -50,24 +61,45 @@ const HIGH_VALUE_DEFAULT: Record<PaymentType, string> = {
   donations: "5000",
 };
 
-function bookTitle(b?: Book | string): string {
-  return typeof b === "string" ? b : (b?.title ?? "Prayer Book");
+function bookTitle(book: PaymentRecord["book"]): string {
+  if (typeof book === "string") return documentId.test(book) ? "Book unavailable" : book;
+  return book?.title ?? "Book unavailable";
 }
 
-function planName(p?: Subscription["plan"]): string {
-  return typeof p === "string" ? p : (p?.name ?? "Plan");
+function planName(record: PaymentRecord): string {
+  if (record.planName) return record.planName;
+  const plan = record.plan;
+  if (typeof plan === "string") return documentId.test(plan) ? "Plan unavailable" : plan;
+  return plan?.name ?? "Plan unavailable";
 }
 
 function getRecordStatus(record: PaymentRecord): string {
-  return (record.status ?? record.paymentStatus ?? "").toString().toLowerCase();
+  const status = (record.status ?? record.paymentStatus ?? "").toString().trim().toLowerCase();
+  return status === "success" || status === "paid" ? "completed" : status;
+}
+
+function statusLabel(status: string) {
+  return status ? status[0].toUpperCase() + status.slice(1) : "—";
+}
+
+function getCurrency(record: PaymentRecord) {
+  const planCurrency = typeof record.plan === "object" ? record.plan?.currency : undefined;
+  return (record.currency || planCurrency || "ETB").toUpperCase();
+}
+
+function getPaidDate(record: PaymentRecord) {
+  const status = getRecordStatus(record);
+  if (["pending", "failed", "abandoned"].includes(status)) return undefined;
+  return record.paidAt ?? record.paid_at ?? record.startDate;
 }
 
 function getRecordAmount(record: PaymentRecord): number {
-  return Number(record.amount ?? 0);
+  const amount = Number(record.amount);
+  return Number.isFinite(amount) ? amount : 0;
 }
 
 function getRecordTimestamp(record: PaymentRecord): number {
-  const rawDate = record.paidAt ?? record.paid_at ?? record.startDate ?? record.createdAt;
+  const rawDate = getPaidDate(record) ?? record.createdAt;
   const value = rawDate ? new Date(rawDate).getTime() : NaN;
   return Number.isNaN(value) ? 0 : value;
 }
@@ -85,7 +117,7 @@ function getRecordSearchText(record: PaymentRecord, selectedType: PaymentType): 
     selectedType === "books"
       ? bookTitle(record.book)
       : selectedType === "subscriptions"
-        ? planName(record.plan)
+        ? planName(record)
         : (record.message ?? "Donation").toString();
 
   return [
@@ -98,50 +130,34 @@ function getRecordSearchText(record: PaymentRecord, selectedType: PaymentType): 
     .toLowerCase();
 }
 
-function getFriendlyFetchError(error: unknown, fallback: string): string {
-  const issue = error as { code?: string; message?: string; response?: { status?: number; data?: { message?: string } } };
-  if (issue.code === "ECONNABORTED" || issue.message?.includes("timeout")) {
-    return "Request timed out. Please try again.";
-  }
-
-  if (!issue.response) {
-    return "Network error. Please check your connection.";
-  }
-
-  if ((issue.response?.status ?? 0) >= 500) {
-    return "Server error. Please try again later.";
-  }
-
-  return issue.response?.data?.message ?? fallback;
-}
-
-async function fetchAllPages<T>(endpoint: string): Promise<T[]> {
-  const rows: T[] = [];
+async function fetchAllPayments(endpoint: string, signal: AbortSignal): Promise<PaymentRecord[]> {
+  const rows = new Map<string, PaymentRecord>();
   let currentPage = 1;
   let totalPages = 1;
 
   do {
-    const res = await api.get<ListResponse<T>>(endpoint, {
+    const res = await api.get<ListResponse<PaymentRecord>>(endpoint, {
       params: { page: currentPage, limit: FETCH_LIMIT },
+      signal,
     });
 
-    const pageRows = Array.isArray(res.data?.data) ? res.data.data : [];
-    rows.push(...pageRows);
+    const pageRows = res.data?.data;
+    if (!Array.isArray(pageRows)) throw new Error("Invalid payment list");
+    if (pageRows.length === 0) break;
+    for (const row of pageRows) {
+      if (!rows.has(row._id)) rows.set(row._id, row);
+    }
 
     const pagesFromApi = Number(res.data?.pagination?.pages ?? 1);
     totalPages =
-      Number.isFinite(pagesFromApi) && pagesFromApi > 0 ? pagesFromApi : 1;
+      Number.isSafeInteger(pagesFromApi) && pagesFromApi > 0 ? pagesFromApi : 1;
     currentPage += 1;
   } while (currentPage <= totalPages);
 
-  return rows;
+  return Array.from(rows.values());
 }
 
 export default function PaymentsPage() {
-  const [purchases, setPurchases] = useState<Purchase[]>([]);
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-  const [donations, setDonations] = useState<Donation[]>([]);
-  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [selectedType, setSelectedType] = useState<PaymentType>("books");
   const [searchQuery, setSearchQuery] = useState("");
@@ -152,66 +168,19 @@ export default function PaymentsPage() {
   );
   const [sortBy, setSortBy] = useState<SortOption>("newest");
 
-  async function fetchPurchases() {
-    setLoading(true);
-    try {
-      const records = await fetchAllPages<Purchase>("/api/purchase/all");
-      setPurchases(records);
-    } catch (error: unknown) {
-      toast.error(getFriendlyFetchError(error, "Failed to load purchases."));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function fetchSubscriptions() {
-    setLoading(true);
-    try {
-      const records = await fetchAllPages<Subscription>(
-        "/api/subscription/all",
-      );
-      setSubscriptions(records);
-    } catch (error: unknown) {
-      toast.error(
-        getFriendlyFetchError(error, "Failed to load subscriptions."),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function fetchDonations() {
-    setLoading(true);
-    try {
-      const records = await fetchAllPages<Donation>("/api/donations/all");
-      setDonations(records);
-    } catch (error: unknown) {
-      toast.error(getFriendlyFetchError(error, "Failed to load donations."));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    setPage(1);
-    setHighValueThreshold(HIGH_VALUE_DEFAULT[selectedType]);
-
-    if (selectedType === "books") fetchPurchases();
-    else if (selectedType === "subscriptions") fetchSubscriptions();
-    else fetchDonations();
-  }, [selectedType]);
-
-  const activeRecords = useMemo<PaymentRecord[]>(() => {
-    if (selectedType === "books") return purchases;
-    if (selectedType === "subscriptions") return subscriptions;
-    return donations;
-  }, [selectedType, purchases, subscriptions, donations]);
+  const source = paymentSources[selectedType];
+  const list = useApiQuery(source.path, source.failure, fetchAllPayments);
+  const activeRecords = list.data ?? emptyPayments;
+  const availableStatuses = selectedType === "subscriptions" ? subscriptionStatuses : paymentStatuses;
+  const minimumAmount = Number(highValueThreshold);
+  const amountError = highValueOnly &&
+    (!highValueThreshold.trim() || !Number.isFinite(minimumAmount) || minimumAmount < 0)
+    ? "Enter an amount of 0 or more."
+    : undefined;
 
   const filteredRecords = useMemo(() => {
+    if (amountError) return [];
     const query = searchQuery.trim().toLowerCase();
-    const parsedThreshold = highValueThreshold.trim()
-      ? Number(highValueThreshold)
-      : 0;
 
     const results = activeRecords.filter((record) => {
       const amount = getRecordAmount(record);
@@ -222,11 +191,7 @@ export default function PaymentsPage() {
 
       if (statusFilter !== "all" && status !== statusFilter) return false;
 
-      if (
-        highValueOnly &&
-        !Number.isNaN(parsedThreshold) &&
-        amount < parsedThreshold
-      ) {
+      if (highValueOnly && (getCurrency(record) !== "ETB" || amount < minimumAmount)) {
         return false;
       }
 
@@ -249,8 +214,9 @@ export default function PaymentsPage() {
     return results;
   }, [
     activeRecords,
+    amountError,
     highValueOnly,
-    highValueThreshold,
+    minimumAmount,
     searchQuery,
     selectedType,
     sortBy,
@@ -259,23 +225,19 @@ export default function PaymentsPage() {
 
   const pages = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
 
-  const pagedRecords = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return filteredRecords.slice(start, start + PAGE_SIZE);
-  }, [filteredRecords, page]);
-
-  useEffect(() => {
-    if (page > pages) {
-      setPage(pages);
-    }
-  }, [page, pages]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [searchQuery, statusFilter, highValueOnly, highValueThreshold, sortBy]);
+  const currentPage = Math.min(page, pages);
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pagedRecords = filteredRecords.slice(start, start + PAGE_SIZE);
 
   const hasActiveFilters =
     searchQuery.trim() !== "" || statusFilter !== "all" || highValueOnly;
+
+  function changeType(type: PaymentType) {
+    setSelectedType(type);
+    setStatusFilter("all");
+    setHighValueThreshold(HIGH_VALUE_DEFAULT[type]);
+    setPage(1);
+  }
 
   function resetFilters() {
     setSearchQuery("");
@@ -295,7 +257,7 @@ export default function PaymentsPage() {
               <div className="flex items-center gap-2">
                 {typeof p.book !== "string" && p.book?.coverImage && (
                   <img
-                    src={(p.book as Book).coverImage}
+                    src={p.book.coverImage}
                     alt=""
                     className="w-8 h-10 rounded object-cover"
                   />
@@ -309,13 +271,15 @@ export default function PaymentsPage() {
         ? [
             {
               header: "Plan",
-            cell: (s: PaymentRecord) => planName(s.plan),
+              cell: (s: PaymentRecord) => planName(s),
             },
           ]
         : [
             {
-              header: "Type",
-            cell: (d: PaymentRecord) => d.message || "Donation",
+              header: "Note",
+              cell: (d: PaymentRecord) => (
+                <span className="block max-w-52 truncate" title={d.message}>{d.message || "—"}</span>
+              ),
             },
           ]),
     {
@@ -330,19 +294,18 @@ export default function PaymentsPage() {
       header: "Amount",
       cell: (r: PaymentRecord) => (
         <span className="font-semibold text-gray-900">
-          {r.currency ?? "ETB"} {Number(r.amount ?? 0).toLocaleString()}
+          {r.amount != null && Number.isFinite(Number(r.amount))
+            ? `${getCurrency(r)} ${Number(r.amount).toLocaleString()}`
+            : "—"}
         </span>
       ),
     },
     {
       header: "Status",
       cell: (r: PaymentRecord) => {
-        const status = (r.status ?? r.paymentStatus ?? "")
-          .toString()
-          .toLowerCase();
+        const status = getRecordStatus(r);
         const v: Record<string, "green" | "yellow" | "red" | "gray"> = {
           completed: "green",
-          success: "green",
           pending: "yellow",
           failed: "red",
           active: "green",
@@ -352,13 +315,13 @@ export default function PaymentsPage() {
         };
         return (
           <Badge variant={v[status] ?? "gray"}>
-            {r.status ?? r.paymentStatus ?? "—"}
+            {statusLabel(status)}
           </Badge>
         );
       },
     },
     {
-      header: "Payment Ref",
+      header: "Reference",
       cell: (r: PaymentRecord) => (
         <span className="font-mono text-xs text-gray-400">
           {r.paymentRef ?? "—"}
@@ -366,13 +329,12 @@ export default function PaymentsPage() {
       ),
     },
     {
-      header: "Paid At",
-      cell: (r: PaymentRecord) =>
-        (r.paidAt ?? r.paid_at ?? r.startDate) ? (
-          new Date(String(r.paidAt ?? r.paid_at ?? r.startDate)).toLocaleString()
-        ) : (
-          <span className="text-gray-400">—</span>
-        ),
+      header: "Paid at",
+      cell: (r: PaymentRecord) => {
+        const paidAt = getPaidDate(r);
+        const date = paidAt ? new Date(paidAt) : null;
+        return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
+      },
     },
     {
       header: "Created",
@@ -389,138 +351,117 @@ export default function PaymentsPage() {
     <div>
       <PageHeader
         title="Payments & Purchases"
-        subtitle="All book purchase, subscription, and donation transactions"
+        subtitle="Book purchases, subscriptions, and donations"
         icon={ShoppingBag}
         color="bg-teal-600"
-        count={filteredRecords.length}
+        count={list.loading || list.error ? undefined : filteredRecords.length}
       />
 
       <div className="mb-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Type
-            </label>
-            <select
-              value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value as PaymentType)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="books">Books</option>
-              <option value="subscriptions">Subscriptions</option>
-              <option value="donations">Donations</option>
-            </select>
-          </div>
+          <Select label="Type" value={selectedType}
+            onChange={(event) => changeType(event.target.value as PaymentType)}>
+            <option value="books">Books</option>
+            <option value="subscriptions">Subscriptions</option>
+            <option value="donations">Donations</option>
+          </Select>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Status
-            </label>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="all">All Statuses</option>
-              <option value="completed">Completed</option>
-              <option value="pending">Pending</option>
-              <option value="failed">Failed</option>
-              <option value="abandoned">Abandoned</option>
-              <option value="active">Active</option>
-              <option value="expired">Expired</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </div>
+          <Select label="Status" value={statusFilter} onChange={(event) => {
+            setStatusFilter(event.target.value);
+            setPage(1);
+          }}>
+            <option value="all">All statuses</option>
+            {availableStatuses.map((status) =>
+              <option key={status} value={status}>{statusLabel(status)}</option>
+            )}
+          </Select>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Sort By
-            </label>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="newest">Newest First</option>
-              <option value="oldest">Oldest First</option>
-              <option value="amount_desc">Amount: High to Low</option>
-              <option value="amount_asc">Amount: Low to High</option>
-            </select>
-          </div>
+          <Select label="Sort by" value={sortBy} onChange={(event) => {
+            setSortBy(event.target.value as SortOption);
+            setPage(1);
+          }}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="amount_desc">Amount, high to low</option>
+            <option value="amount_asc">Amount, low to high</option>
+          </Select>
 
-          <div className="sm:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Search by Name, Email, Reference, or Type
-            </label>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by user name or payment reference"
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+          <Input
+            label="Search"
+            containerClassName="sm:col-span-2"
+            type="search"
+            value={searchQuery}
+            onChange={(event) => {
+              setSearchQuery(event.target.value);
+              setPage(1);
+            }}
+            placeholder="Name, email, reference or item"
+          />
 
           <div className="flex items-center gap-2 pt-1 sm:pt-6">
             <input
               id="high-value-only"
               type="checkbox"
               checked={highValueOnly}
-              onChange={(e) => setHighValueOnly(e.target.checked)}
+              onChange={(event) => {
+                setHighValueOnly(event.target.checked);
+                setPage(1);
+              }}
               className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
             />
             <label
               htmlFor="high-value-only"
               className="text-sm font-medium text-gray-700"
             >
-              {selectedType === "donations"
-                ? "High Donations Only"
-                : "High Value Only"}
+              Filter by amount
             </label>
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              High Value Threshold (ETB)
-            </label>
-            <input
-              type="number"
-              min="0"
-              value={highValueThreshold}
-              onChange={(e) => setHighValueThreshold(e.target.value)}
-              disabled={!highValueOnly}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+          <Input
+            label="Minimum amount (ETB)"
+            type="number"
+            min="0"
+            step="any"
+            value={highValueThreshold}
+            error={amountError}
+            onChange={(event) => {
+              setHighValueThreshold(event.target.value);
+              setPage(1);
+            }}
+            disabled={!highValueOnly}
+          />
         </div>
 
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <p className="text-xs text-gray-500">
-            Showing {pagedRecords.length} of {filteredRecords.length} matching
-            transactions
+            {!list.loading && !list.error && !amountError &&
+              `Showing ${pagedRecords.length} of ${filteredRecords.length} transactions`}
           </p>
           <button
+            type="button"
             onClick={resetFilters}
             className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
           >
-            Clear Filters
+            Clear filters
           </button>
         </div>
       </div>
 
       <Table
         keyExtractor={(p) => p._id}
-        loading={loading}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
         data={pagedRecords}
         emptyMessage={
-          hasActiveFilters
-            ? "No transactions matched your current filters"
-            : "No transactions found"
+          amountError
+            ? "Fix the minimum amount to see results"
+            : hasActiveFilters ? "No matching transactions" : "No transactions found"
         }
         columns={columns}
       />
       <Pagination
-        page={page}
+        page={currentPage}
         pages={pages}
         total={filteredRecords.length}
         onChange={setPage}

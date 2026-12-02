@@ -1,6 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Plus, Pencil, Trash2, Mic2 } from "lucide-react";
 import api from "../../api/axios";
+import { apiErrorMessage } from "../../api/errors";
+import useApiQuery from "../../api/useApiQuery";
+import { requiredText, validDate, validateFile } from "../../lib/validation";
+import { useFieldErrors } from "../../lib/useFieldErrors";
 import type { Sermon, Category } from "../../types";
 import Table from "../../components/ui/Table";
 import Button from "../../components/ui/Button";
@@ -13,10 +17,18 @@ import PageHeader from "../../components/ui/PageHeader";
 import toast from "react-hot-toast";
 
 export default function SermonsPage() {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState("");
-  const [sermons, setSermons] = useState<Sermon[]>([]);
-  const [loading, setLoading] = useState(false);
+  const categoryList = useApiQuery<{ data: Category[] }>(
+    "/api/sermons/categories", "Couldn’t load categories.",
+  );
+  const categories = categoryList.data?.data ?? [];
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const selectedCategory = categories.find((category) => category._id === categoryFilter)?._id
+    ?? categories[0]?._id ?? "";
+  const list = useApiQuery<{ data: Sermon[] }>(
+    selectedCategory ? `/api/sermons/admin?categoryId=${encodeURIComponent(selectedCategory)}` : null,
+    "Couldn’t load sermons.",
+  );
+  const sermons = list.data?.data ?? [];
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Sermon | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Sermon | null>(null);
@@ -31,36 +43,16 @@ export default function SermonsPage() {
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
 
-  useEffect(() => {
-    api.get("/api/sermons/categories").then((r) => {
-      const cats = r.data?.data ?? [];
-      setCategories(cats);
-      if (cats.length > 0) setSelectedCategory(cats[0]._id);
-    }).catch(() => toast.error("Failed to load categories"));
-  }, []);
-
-  useEffect(() => {
-    if (!selectedCategory) return;
-    fetchSermons(selectedCategory);
-  }, [selectedCategory]);
-
-  async function fetchSermons(catId: string) {
-    setLoading(true);
-    try {
-      const res = await api.get(`/api/sermons/admin?categoryId=${catId}`);
-      setSermons(res.data?.data ?? res.data ?? []);
-    } catch {
-      toast.error("Failed to load sermons");
-    } finally {
-      setLoading(false);
-    }
-  }
+  const { errors, check, clear, reset } = useFieldErrors<
+    "title" | "pastor" | "date" | "category" | "cover" | "audio"
+  >();
 
   function openCreate() {
     if (categories.length === 0) {
-      toast.error("Create a sermon category first");
+      toast.error("Create a sermon category first.");
       return;
     }
+    reset();
     setEditing(null);
     setTitle("");
     setPastorName("");
@@ -73,62 +65,68 @@ export default function SermonsPage() {
   }
 
   function openEdit(s: Sermon) {
+    reset();
     setEditing(s);
     setTitle(s.title);
     setPastorName(s.pastor_name);
-    setDate(s.date.slice(0, 10));
-    setCategoryInput(typeof s.category === "string" ? s.category : s.category._id);
+    setDate(s.date?.slice(0, 10) ?? "");
+    setCategoryInput(typeof s.category === "string" ? s.category : s.category?._id ?? "");
     setIsPremium(s.is_premium);
     setCoverFile(null);
     setAudioFile(null);
     setModalOpen(true);
   }
 
-  async function handleSave() {
-    if (!title.trim() || !pastorName.trim() || !date || !categoryInput)
-      return toast.error("Fill all required fields");
-    if (!editing && !coverFile) return toast.error("Cover image is required");
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const category = categories.find((entry) => entry._id === categoryInput);
+    if (!check(event.currentTarget, {
+      title: requiredText(title, "a title"),
+      pastor: requiredText(pastorName, "the pastor’s name"),
+      date: validDate(date) ? undefined : "Choose a valid date.",
+      category: category ? undefined : "Choose a category.",
+      cover: validateFile(coverFile, "image", !editing),
+      audio: validateFile(audioFile, "audio"),
+    }) || !category) return;
     setSaving(true);
     try {
       const fd = new FormData();
       fd.append("title", title.trim());
       fd.append("pastor_name", pastorName.trim());
       fd.append("date", date);
-      fd.append("category", editing ? categoryInput : categories.find((c) => c._id === categoryInput)?.name ?? "");
+      fd.append("category", editing ? category._id : category.name);
       fd.append("is_premium", String(isPremium));
       if (coverFile) fd.append("cover_image", coverFile);
       if (audioFile) fd.append("audio_file", audioFile);
 
       if (editing) {
-        await api.put(`/api/sermons/update/${editing.slug}`, fd);
+        await api.put(`/api/sermons/update/${encodeURIComponent(editing.slug)}`, fd);
         toast.success("Sermon updated");
       } else {
         await api.post("/api/sermons/create", fd);
         toast.success("Sermon created");
       }
       setModalOpen(false);
-      if (selectedCategory !== categoryInput) setSelectedCategory(categoryInput);
-      else if (selectedCategory) fetchSermons(selectedCategory);
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to save";
-      toast.error(msg);
+      if (selectedCategory !== categoryInput) setCategoryFilter(categoryInput);
+      else list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t save the sermon."));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
-      await api.delete(`/api/sermons/delete/${deleteTarget.slug}`);
+      await api.delete(`/api/sermons/delete/${encodeURIComponent(deleteTarget.slug)}`);
       toast.success("Sermon deleted");
       setDeleteTarget(null);
-      if (selectedCategory) fetchSermons(selectedCategory);
-    } catch {
-      toast.error("Failed to delete sermon");
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t delete the sermon."));
     } finally {
       setDeleting(false);
     }
@@ -145,6 +143,7 @@ export default function SermonsPage() {
         action={
           <Button
             onClick={openCreate}
+            disabled={categoryList.loading || Boolean(categoryList.error)}
             variant="light"
             className="w-full justify-center sm:w-auto"
           >
@@ -155,10 +154,12 @@ export default function SermonsPage() {
       />
 
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <label className="text-sm font-medium text-gray-700">Category:</label>
+        <label htmlFor="sermon-category" className="text-sm font-medium text-gray-700">Category</label>
         <select
+          id="sermon-category"
           value={selectedCategory}
-          onChange={(e) => setSelectedCategory(e.target.value)}
+          disabled={categories.length === 0}
+          onChange={(e) => setCategoryFilter(e.target.value)}
           className="w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:w-auto"
         >
           {categories.map((c) => (
@@ -171,9 +172,11 @@ export default function SermonsPage() {
 
       <Table
         keyExtractor={(s) => s._id}
-        loading={loading}
+        loading={categoryList.loading || list.loading}
+        error={categoryList.error ?? list.error}
+        onRetry={categoryList.error ? categoryList.reload : list.reload}
         data={sermons}
-        emptyMessage="No sermons in this category"
+        emptyMessage={categories.length > 0 ? "No sermons in this category" : "Create a category to add sermons"}
         columns={[
           {
             header: "Cover",
@@ -195,7 +198,7 @@ export default function SermonsPage() {
           { header: "Pastor", cell: (s) => s.pastor_name },
           {
             header: "Date",
-            cell: (s) => new Date(s.date).toLocaleDateString(),
+            cell: (s) => s.date ? new Date(s.date).toLocaleDateString(undefined, { timeZone: "UTC" }) : "—",
           },
           {
             header: "Premium",
@@ -209,7 +212,9 @@ export default function SermonsPage() {
           {
             header: "Audio",
             cell: (s) =>
-              s.audio_file ? (
+              s.audio_needs_upload ? (
+                <Badge variant="yellow">Re-upload required</Badge>
+              ) : s.audio_file ? (
                 <Badge variant="green">Yes</Badge>
               ) : (
                 <Badge variant="gray">No</Badge>
@@ -219,12 +224,13 @@ export default function SermonsPage() {
             header: "Actions",
             cell: (s) => (
               <div className="flex items-center gap-2">
-                <Button variant="ghost" size="sm" onClick={() => openEdit(s)}>
+                <Button variant="ghost" size="sm" aria-label={`Edit ${s.title}`} onClick={() => openEdit(s)}>
                   <Pencil size={14} />
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label={`Delete ${s.title}`}
                   onClick={() => setDeleteTarget(s)}
                 >
                   <Trash2 size={14} className="text-red-500" />
@@ -237,87 +243,105 @@ export default function SermonsPage() {
 
       <Modal
         open={modalOpen}
+        busy={saving}
         onClose={() => setModalOpen(false)}
         title={editing ? "Edit Sermon" : "New Sermon"}
         size="xl"
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Input
-            label="Title *"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="md:col-span-2"
-          />
-          <Input
-            label="Pastor Name *"
-            value={pastorName}
-            onChange={(e) => setPastorName(e.target.value)}
-          />
-          <Input
-            label="Date *"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-          <Select
-            label="Category *"
-            value={categoryInput}
-            onChange={(e) => setCategoryInput(e.target.value)}
-          >
-            {categories.map((c) => (
-              <option key={c._id} value={c._id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-          <div className="flex items-center gap-3 self-end pb-1">
-            <input
-              id="premium"
-              type="checkbox"
-              checked={isPremium}
-              onChange={(e) => setIsPremium(e.target.checked)}
-              className="w-4 h-4 accent-indigo-600"
+        <form onSubmit={handleSave} noValidate>
+          <fieldset disabled={saving} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Input
+              label="Title *"
+              required
+              value={title}
+              error={errors.title}
+              onChange={(e) => { setTitle(e.target.value); clear("title"); }}
+              containerClassName="md:col-span-2"
             />
-            <label
-              htmlFor="premium"
-              className="text-sm font-medium text-gray-700"
+            <Input
+              label="Pastor Name *"
+              required
+              value={pastorName}
+              error={errors.pastor}
+              onChange={(e) => { setPastorName(e.target.value); clear("pastor"); }}
+            />
+            <Input
+              label="Date *"
+              required
+              type="date"
+              value={date}
+              error={errors.date}
+              onChange={(e) => { setDate(e.target.value); clear("date"); }}
+            />
+            <Select
+              label="Category *"
+              required
+              value={categoryInput}
+              error={errors.category}
+              onChange={(e) => { setCategoryInput(e.target.value); clear("category"); }}
             >
-              Premium content
-            </label>
+              <option value="">Choose a category</option>
+              {categories.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+            <div className="flex items-center gap-3 self-end pb-1">
+              <input
+                id="premium"
+                type="checkbox"
+                checked={isPremium}
+                onChange={(e) => setIsPremium(e.target.checked)}
+                className="w-4 h-4 accent-indigo-600"
+              />
+              <label
+                htmlFor="premium"
+                className="text-sm font-medium text-gray-700"
+              >
+                Premium content
+              </label>
+            </div>
+            <div className="md:col-span-2">
+              <FileUpload
+                label="Cover image"
+                kind="image"
+                value={coverFile}
+                required={!editing}
+                error={errors.cover}
+                onChange={(file) => { setCoverFile(file); clear("cover"); }}
+                current={editing?.cover_image ? "Keep current cover" : undefined}
+              />
+            </div>
+            <div className="md:col-span-2">
+              <FileUpload
+                label="Audio file (optional)"
+                kind="audio"
+                value={audioFile}
+                error={errors.audio}
+                onChange={(file) => { setAudioFile(file); clear("audio"); }}
+                current={editing?.audio_file ? "Keep current audio" : undefined}
+              />
+              {editing?.audio_needs_upload && (
+                <p className="mt-2 text-sm text-amber-700">
+                  Re-upload the audio to restore playback and downloads.
+                </p>
+              )}
+            </div>
+          </fieldset>
+          <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
+            <Button
+              variant="secondary"
+              onClick={() => setModalOpen(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
           </div>
-          <div className="md:col-span-2">
-            <FileUpload
-              label={
-                editing
-                  ? "Cover Image (leave empty to keep current)"
-                  : "Cover Image *"
-              }
-              accept="image/*"
-              onChange={setCoverFile}
-              current={coverFile?.name}
-            />
-          </div>
-          <div className="md:col-span-2">
-            <FileUpload
-              label="Audio File (optional)"
-              accept="audio/*"
-              onChange={setAudioFile}
-              current={audioFile?.name}
-            />
-          </div>
-        </div>
-        <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
-          <Button
-            variant="secondary"
-            onClick={() => setModalOpen(false)}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
+        </form>
       </Modal>
 
       <ConfirmDialog

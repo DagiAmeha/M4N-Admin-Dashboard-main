@@ -1,40 +1,20 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Users } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
-import api from "../../api/axios";
-import type { User } from "../../types";
+import useApiQuery from "../../api/useApiQuery";
+import type { PaginatedResponse, User } from "../../types";
 import Table from "../../components/ui/Table";
 import Badge from "../../components/ui/Badge";
 import Pagination from "../../components/ui/Pagination";
-import toast from "react-hot-toast";
 
 export default function UsersPage() {
-  const [users, setUsers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const [pages, setPages] = useState(1);
-  const [total, setTotal] = useState(0);
-
-  async function fetchUsers(p = 1) {
-    setLoading(true);
-    try {
-      const res = await api.get(`/api/auth/users?page=${p}&limit=20`);
-      const data = res.data;
-      setUsers(data.data);
-      if (data.pagination) {
-        setPages(data.pagination.pages);
-        setTotal(data.pagination.total);
-      }
-    } catch {
-      toast.error("Failed to load users");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    fetchUsers(page);
-  }, [page]);
+  const list = useApiQuery<PaginatedResponse<User>>(
+    `/api/auth/users?page=${page}&limit=20`, "Couldn’t load users.",
+  );
+  const users = list.data?.data ?? [];
+  const pages = list.data?.pagination?.pages ?? 1;
+  const total = list.data?.pagination?.total ?? 0;
 
   return (
     <div>
@@ -48,7 +28,9 @@ export default function UsersPage() {
 
       <Table
         keyExtractor={(u) => u._id}
-        loading={loading}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
         data={users}
         emptyMessage="No users found"
         columns={[
@@ -64,7 +46,7 @@ export default function UsersPage() {
               ) : (
                 <div className="w-9 h-9 rounded-full bg-indigo-100 flex items-center justify-center">
                   <span className="text-indigo-600 text-sm font-semibold">
-                    {u.username.charAt(0).toUpperCase()}
+                    {u.username?.trim().charAt(0).toUpperCase() || "U"}
                   </span>
                 </div>
               ),
@@ -73,12 +55,12 @@ export default function UsersPage() {
             header: "Username",
             cell: (u) => (
               <div>
-                <p className="font-medium text-gray-900">{u.username}</p>
-                <p className="text-xs text-gray-400">{u.email}</p>
+                <p className="font-medium text-gray-900">{u.username || "Unnamed user"}</p>
+                <p className="text-xs text-gray-500">{u.email || "—"}</p>
               </div>
             ),
           },
-          { header: "Phone", cell: (u) => u.phone_number },
+          { header: "Phone", cell: (u) => u.phone_number || "—" },
           {
             header: "Role",
             cell: (u) => (

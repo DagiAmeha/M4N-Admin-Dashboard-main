@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -9,7 +9,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import api from "../../api/axios";
+import useApiQuery from "../../api/useApiQuery";
+import ErrorNotice from "../ui/ErrorNotice";
 import LoadingSpinner from "../ui/LoadingSpinner";
 
 interface GraphSeries {
@@ -67,77 +68,40 @@ export default function YearlyPerformanceDashboard() {
   const [selectedYear, setSelectedYear] = useState<number>(
     new Date().getFullYear(),
   );
-  const [graphData, setGraphData] = useState<GraphApiData | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const query = useApiQuery<GraphApiResponse>(
+    `/api/dashboard/graph?year=${selectedYear}`,
+    "Couldn’t load yearly payments.",
+  );
+  const graphData = query.data?.data;
+  const loading = query.loading;
+  const error = query.error ?? (!loading && !graphData ? "Couldn’t read yearly payments." : undefined);
 
   const years = useMemo(() => {
     const currentYear = new Date().getFullYear();
     return Array.from({ length: 3 }, (_, index) => currentYear - index);
   }, []);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    async function loadGraphData() {
-      setLoading(true);
-      setError(null);
-
-      try {
-        const response = await api.get<GraphApiResponse>(
-          "/api/dashboard/graph",
-          {
-            params: { year: selectedYear },
-          },
-        );
-
-        if (!isMounted) return;
-
-        if (response.data?.success && response.data?.data) {
-          setGraphData(response.data.data);
-        } else {
-          setGraphData(null);
-          setError("Unable to load yearly graph data.");
-        }
-      } catch {
-        if (!isMounted) return;
-        setGraphData(null);
-        setError("Unable to load yearly graph data.");
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    loadGraphData();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [selectedYear]);
-
   const summaryCards = useMemo<SummaryCard[]>(() => {
     if (!graphData) return [];
 
     return [
       {
-        label: "Total Subscriptions",
+        label: "Paid subscriptions",
         value: graphData.series.subscriptions.total_count,
         isCurrency: false,
       },
       {
-        label: "Subscription Revenue",
+        label: "Subscription revenue",
         value: graphData.series.subscriptions.total_amount,
         isCurrency: true,
       },
       {
-        label: "Book Purchases",
+        label: "Book purchases",
         value: graphData.series.book_purchases.total_count,
         isCurrency: false,
       },
       {
-        label: "Total Donations",
+        label: "Donations received",
         value: graphData.series.donations.total_amount,
         isCurrency: true,
       },
@@ -155,19 +119,15 @@ export default function YearlyPerformanceDashboard() {
     }));
   }, [graphData]);
 
-  const isEmptyState = !loading && !error && monthlyData.length === 0;
+  const hasPayments = graphData && Object.values(graphData.series).some((series) => series.total_count > 0);
 
   return (
     <section className="space-y-6 rounded-2xl border border-teal-100 bg-gray-50 p-4 sm:p-5 md:p-6">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="text-lg font-semibold text-teal-900">
-            Annual Revenue Performance
+            Yearly payments
           </h2>
-          <p className="text-sm text-gray-600 mt-1">
-            Track subscriptions, book purchases, and total payment activity by
-            year.
-          </p>
         </div>
 
         <label className="text-sm font-medium text-gray-700 w-full md:w-auto">
@@ -184,20 +144,20 @@ export default function YearlyPerformanceDashboard() {
             ))}
           </select>
           {loading ? (
-            <p className="mt-1 text-xs text-teal-700/80">Updating chart...</p>
+            <p className="mt-1 text-xs text-teal-700/80">Updating chart…</p>
           ) : null}
         </label>
       </div>
 
       {error ? (
         <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 text-sm">
-          {error}
+          <ErrorNotice message={error} onRetry={query.reload} />
         </div>
       ) : null}
 
-      {isEmptyState ? (
+      {!loading && !error && !hasPayments ? (
         <div className="bg-white rounded-xl p-4 md:p-5 shadow-sm border border-gray-100 text-sm text-gray-600">
-          No graph data available for {selectedYear}.
+          No paid transactions in {selectedYear}.
         </div>
       ) : null}
 
@@ -219,9 +179,6 @@ export default function YearlyPerformanceDashboard() {
                   </span>
                 ) : null}
               </p>
-              {/* <p className="mt-2 inline-flex items-center rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700">
-                Live Data
-              </p> */}
             </article>
           ))}
         </div>
@@ -233,7 +190,7 @@ export default function YearlyPerformanceDashboard() {
         </div>
       ) : null}
 
-      {!loading && monthlyData.length > 0 ? (
+      {!loading && !error && hasPayments && monthlyData.length > 0 ? (
         <div className="bg-white rounded-xl p-4 md:p-5 shadow-sm border border-gray-100">
           <h3 className="text-sm font-semibold text-gray-800 mb-4">
             Monthly Comparison

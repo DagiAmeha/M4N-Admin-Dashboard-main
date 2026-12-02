@@ -13,8 +13,7 @@ export default function Pagination({
   total,
   onChange,
 }: PaginationProps) {
-  // Hide pagination if total is less than 20
-  if (total < 20 || pages <= 1) return null;
+  if (pages <= 1 && page <= 1) return null;
 
   const pageItems: Array<number | string> = [];
   if (pages <= 7) {
@@ -40,8 +39,10 @@ export default function Pagination({
       <div className="flex flex-wrap items-center gap-1">
         {/* Previous button: disabled on first page */}
         <button
+          type="button"
+          aria-label="Previous page"
           onClick={() => onChange(page - 1)}
-          disabled={page === 1}
+          disabled={page <= 1}
           className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <ChevronLeft size={16} />
@@ -49,6 +50,9 @@ export default function Pagination({
         {pageItems.map((item) =>
           typeof item === "number" ? (
             <button
+              type="button"
+              aria-label={`Page ${item}`}
+              aria-current={item === page ? "page" : undefined}
               key={item}
               onClick={() => onChange(item)}
               className={`h-8 min-w-8 rounded-lg px-2 text-xs font-medium ${
@@ -65,8 +69,10 @@ export default function Pagination({
         )}
         {/* Next button: disabled on last page */}
         <button
+          type="button"
+          aria-label="Next page"
           onClick={() => onChange(page + 1)}
-          disabled={page === pages}
+          disabled={page >= pages}
           className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <ChevronRight size={16} />

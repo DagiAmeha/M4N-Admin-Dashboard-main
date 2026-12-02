@@ -1,51 +1,74 @@
-import { type InputHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import {
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+  useId,
+} from "react";
 
-const baseClass = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:bg-gray-50';
+const baseClass = "w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 disabled:bg-gray-50";
 
-interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+interface FieldProps {
   label?: string;
   error?: string;
+  containerClassName?: string;
 }
 
-export function Input({ label, error, className = '', ...props }: InputProps) {
+function Field({
+  id, label, error, containerClassName, children,
+}: FieldProps & { id: string; children: ReactNode }) {
   return (
-    <div>
-      {label && <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>}
-      <input className={`${baseClass} ${className}`} {...props} />
-      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
+    <div className={containerClassName}>
+      {label && <label htmlFor={id} className="mb-1 block text-sm font-medium text-gray-700">{label}</label>}
+      {children}
+      {error && <p id={`${id}-error`} className="mt-1 text-xs text-red-700">{error}</p>}
     </div>
   );
 }
 
-interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
-  label?: string;
-  error?: string;
+function controlProps(id: string, error: string | undefined, className: string, describedBy?: string) {
+  return {
+    id,
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": [describedBy, error && `${id}-error`].filter(Boolean).join(" ") || undefined,
+    className: `${baseClass} ${error ? "border-red-500 focus:ring-red-400" : "border-gray-300 focus:ring-indigo-500"} ${className}`,
+  };
 }
 
-export function Textarea({ label, error, className = '', ...props }: TextareaProps) {
+export function Input({
+  label, error, containerClassName, id, className = "", ...props
+}: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
   return (
-    <div>
-      {label && <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>}
-      <textarea rows={4} className={`${baseClass} resize-none ${className}`} {...props} />
-      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
-    </div>
+    <Field id={fieldId} label={label} error={error} containerClassName={containerClassName}>
+      <input {...props} {...controlProps(fieldId, error, className, props["aria-describedby"])} />
+    </Field>
   );
 }
 
-interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
-  label?: string;
-  error?: string;
-  children: React.ReactNode;
+export function Textarea({
+  label, error, containerClassName, id, className = "", ...props
+}: FieldProps & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
+  return (
+    <Field id={fieldId} label={label} error={error} containerClassName={containerClassName}>
+      <textarea rows={4} {...props} {...controlProps(fieldId, error, `resize-none ${className}`, props["aria-describedby"])} />
+    </Field>
+  );
 }
 
-export function Select({ label, error, className = '', children, ...props }: SelectProps) {
+export function Select({
+  label, error, containerClassName, id, className = "", children, ...props
+}: FieldProps & SelectHTMLAttributes<HTMLSelectElement>) {
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
   return (
-    <div>
-      {label && <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>}
-      <select className={`${baseClass} bg-white ${className}`} {...props}>
+    <Field id={fieldId} label={label} error={error} containerClassName={containerClassName}>
+      <select {...props} {...controlProps(fieldId, error, `bg-white ${className}`, props["aria-describedby"])}>
         {children}
       </select>
-      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
-    </div>
+    </Field>
   );
 }

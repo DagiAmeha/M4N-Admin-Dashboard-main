@@ -1,14 +1,19 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Plus, Pencil, Trash2, Users, Calendar, Eye } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import api from "../../api/axios";
-import type { Event } from "../../types";
+import { apiErrorMessage } from "../../api/errors";
+import useApiQuery from "../../api/useApiQuery";
+import { requiredText, validateFile, wholeNumber } from "../../lib/validation";
+import { useFieldErrors } from "../../lib/useFieldErrors";
+import type { Event, PaginatedResponse } from "../../types";
 import Table from "../../components/ui/Table";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
 import { Input, Textarea } from "../../components/ui/Input";
 import FileUpload from "../../components/ui/FileUpload";
+import ErrorNotice from "../../components/ui/ErrorNotice";
 import Badge from "../../components/ui/Badge";
 import Pagination from "../../components/ui/Pagination";
 import toast from "react-hot-toast";
@@ -56,8 +61,8 @@ function normalizeRegisteredUsers(value: unknown): RegisteredUserItem[] {
 
     const normalized: RegisteredUserItem = {
       _id:
-        pickString(source, ["_id", "id"]) ??
         pickString(itemRecord, ["_id", "id"]) ??
+        pickString(source, ["_id", "id"]) ??
         `user-${index}`,
       username:
         pickString(source, ["username", "name"]) ??
@@ -106,23 +111,27 @@ function localDateTime(isoDate: string): string {
 }
 
 export default function EventsPage() {
-  const [events, setEvents] = useState<Event[]>([]);
-  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const [pages, setPages] = useState(1);
-  const [total, setTotal] = useState(0);
+  const list = useApiQuery<PaginatedResponse<Event>>(
+    `/api/events?page=${page}&limit=10`, "Couldn’t load events.",
+  );
+  const events = list.data?.data ?? [];
+  const pages = list.data?.pagination?.pages ?? 1;
+  const total = list.data?.pagination?.total ?? 0;
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Event | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Event | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [registrationsOpen, setRegistrationsOpen] = useState(false);
-  const [registrationsLoading, setRegistrationsLoading] = useState(false);
-  const [registrationsEvent, setRegistrationsEvent] = useState<Event | null>(
-    null,
+  const [registrationsEvent, setRegistrationsEvent] = useState<Event | null>(null);
+  const registrations = useApiQuery<{ data: unknown }>(
+    registrationsEvent ? `/api/events/${registrationsEvent._id}/registrations` : null,
+    "Couldn’t load registrations.",
   );
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUserItem[]>(
-    [],
+  const payload = registrations.data?.data ?? registrations.data;
+  const payloadRecord = asRecord(payload);
+  const registeredUsers = normalizeRegisteredUsers(
+    Array.isArray(payload) ? payload : payloadRecord?.registrations ?? payloadRecord?.users,
   );
 
   const [title, setTitle] = useState("");
@@ -133,34 +142,9 @@ export default function EventsPage() {
   const [allowsRegistration, setAllowsRegistration] = useState(true);
   const [isFull, setIsFull] = useState(false);
   const [capacity, setCapacity] = useState("");
-  const [errors, setErrors] = useState<{
-    title?: string;
-    description?: string;
-    dateTime?: string;
-    location?: string;
-    capacity?: string;
-  }>({});
-
-  async function fetchEvents(p = 1) {
-    setLoading(true);
-    try {
-      const res = await api.get(`/api/events?page=${p}&limit=10`);
-      // backend returns { success, data: [...], pagination: {...} }
-      setEvents(res.data?.data ?? []);
-      if (res.data?.pagination) {
-        setPages(res.data.pagination.pages ?? 1);
-        setTotal(res.data.pagination.total ?? 0);
-      }
-    } catch {
-      toast.error("Failed to load events");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    fetchEvents(page);
-  }, [page]);
+  const { errors, check, clear, reset } = useFieldErrors<
+    "title" | "description" | "dateTime" | "location" | "capacity" | "cover"
+  >();
 
   function openCreate() {
     setEditing(null);
@@ -172,7 +156,7 @@ export default function EventsPage() {
     setAllowsRegistration(true);
     setIsFull(false);
     setCapacity("");
-    setErrors({});
+    reset();
     setModalOpen(true);
   }
 
@@ -184,87 +168,39 @@ export default function EventsPage() {
     setLocation(ev.location);
     setCoverFile(null);
     setAllowsRegistration(ev.allows_registration);
-    setIsFull(ev.manually_full ?? ev.is_full);
+    setIsFull(ev.manually_full ?? (ev.is_full &&
+      (ev.capacity == null || ev.registration_count < ev.capacity)));
     setCapacity(ev.capacity == null ? "" : String(ev.capacity));
-    setErrors({});
+    reset();
     setModalOpen(true);
   }
 
-  async function openRegistrations(ev: Event) {
-    setRegistrationsEvent(ev);
-    setRegistrationsOpen(true);
-    setRegistrationsLoading(true);
-    setRegisteredUsers([]);
-
-    try {
-      const res = await api.get(`/api/events/${ev._id}/registrations`);
-      const payload: unknown = res.data?.data ?? res.data;
-      const payloadRecord = asRecord(payload);
-
-      const usersPayload: unknown = Array.isArray(payload)
-        ? payload
-        : payloadRecord && Array.isArray(payloadRecord.registrations)
-          ? payloadRecord.registrations
-          : payloadRecord && Array.isArray(payloadRecord.users)
-            ? payloadRecord.users
-            : [];
-
-      setRegisteredUsers(normalizeRegisteredUsers(usersPayload));
-    } catch {
-      toast.error("Failed to load registrations");
-    } finally {
-      setRegistrationsLoading(false);
-    }
-  }
-
   function closeRegistrationsModal() {
-    setRegistrationsOpen(false);
     setRegistrationsEvent(null);
-    setRegisteredUsers([]);
   }
 
-  async function handleSave() {
-    const newErrors: Record<string, string> = {};
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const date = new Date(dateTime);
+    const isoDate = Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+    const validTime = isoDate && localDateTime(isoDate) === dateTime;
+    if (!check(event.currentTarget, {
+      title: requiredText(title, "a title", 3),
+      description: requiredText(description, "a description"),
+      dateTime: validTime ? undefined : "Choose a valid date and time.",
+      location: requiredText(location, "a location"),
+      cover: validateFile(coverFile, "image"),
+      capacity: capacity && wholeNumber(capacity) === null ? "Enter a whole number above 0." : undefined,
+    }) || !isoDate) return;
 
-    if (!title.trim()) {
-      newErrors.title = "Title is required.";
-    } else if (title.trim().length < 3) {
-      newErrors.title = "Title must be at least 3 characters long.";
-    }
-
-    if (!description.trim()) {
-      newErrors.description = "Description is required.";
-    }
-
-    if (!location.trim()) {
-      newErrors.location = "Location is required.";
-    }
-
-    if (!dateTime) {
-      newErrors.dateTime = "Date and time are required.";
-    } else {
-      const selected = new Date(dateTime);
-      if (isNaN(selected.getTime())) {
-        newErrors.dateTime = "Please enter a valid date and time.";
-      }
-    }
-    if (capacity && (!Number.isSafeInteger(Number(capacity)) || Number(capacity) < 1)) {
-      newErrors.capacity = "Enter a positive whole number or leave it blank.";
-    }
-
-    if (Object.keys(newErrors).length > 0) {
-      setErrors(newErrors);
-      const firstError = Object.values(newErrors)[0];
-      return toast.error(firstError);
-    }
-
-    setErrors({});
     setSaving(true);
     try {
       const fd = new FormData();
       fd.append("title", title.trim());
       fd.append("description", description.trim());
-      fd.append("date_time", new Date(dateTime).toISOString());
+      fd.append("date_time", editing && localDateTime(editing.date_time) === dateTime
+        ? editing.date_time : isoDate);
       fd.append("location", location.trim());
       fd.append("allows_registration", String(allowsRegistration));
       fd.append("capacity", capacity);
@@ -273,34 +209,31 @@ export default function EventsPage() {
 
       if (editing) {
         await api.put(`/api/events/${editing._id}`, fd);
-        toast.success("Event updated successfully");
+        toast.success("Event updated");
       } else {
         await api.post("/api/events", fd);
-        toast.success("Event created successfully");
+        toast.success("Event created");
       }
       setModalOpen(false);
-      fetchEvents(page);
-    } catch (err: unknown) {
-      const serverMsg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message;
-
-      toast.error(serverMsg ?? "Failed to save event. Please check the form.");
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t save the event."));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       await api.delete(`/api/events/${deleteTarget._id}`);
       toast.success("Event deleted");
       setDeleteTarget(null);
-      fetchEvents(page);
-    } catch {
-      toast.error("Failed to delete event");
+      if (events.length === 1 && page > 1) setPage(page - 1);
+      else list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t delete the event."));
     } finally {
       setDeleting(false);
     }
@@ -328,7 +261,9 @@ export default function EventsPage() {
 
       <Table
         keyExtractor={(e) => e._id}
-        loading={loading}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
         data={events}
         emptyMessage="No events yet"
         columns={[
@@ -366,7 +301,10 @@ export default function EventsPage() {
                   variant="ghost"
                   size="sm"
                   className="text-indigo-600 hover:text-indigo-700"
-                  onClick={() => openRegistrations(e)}
+                  onClick={() => {
+                    setRegistrationsEvent(e);
+                    registrations.reload();
+                  }}
                 >
                   <Eye size={14} />
                   View
@@ -376,29 +314,23 @@ export default function EventsPage() {
           },
           {
             header: "Status",
-            cell: (e) => (
-              <div className="flex gap-1">
-                {e.is_full ? (
-                  <Badge variant="red">Full</Badge>
-                ) : (
-                  <Badge variant="green">Open</Badge>
-                )}
-                {!e.allows_registration && (
-                  <Badge variant="yellow">No Reg.</Badge>
-                )}
-              </div>
-            ),
+            cell: (e) => !e.allows_registration
+              ? <Badge variant="gray">Registration off</Badge>
+              : e.is_full
+                ? <Badge variant="red">Full</Badge>
+                : <Badge variant="green">Open</Badge>,
           },
           {
             header: "Actions",
             cell: (e) => (
               <div className="flex items-center gap-2">
-                <Button variant="ghost" size="sm" onClick={() => openEdit(e)}>
+                <Button variant="ghost" size="sm" aria-label={`Edit ${e.title}`} onClick={() => openEdit(e)}>
                   <Pencil size={14} />
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label={`Delete ${e.title}`}
                   onClick={() => setDeleteTarget(e)}
                 >
                   <Trash2 size={14} className="text-red-500" />
@@ -412,7 +344,7 @@ export default function EventsPage() {
       <Pagination page={page} pages={pages} total={total} onChange={setPage} />
 
       <Modal
-        open={registrationsOpen}
+        open={Boolean(registrationsEvent)}
         onClose={closeRegistrationsModal}
         title={
           registrationsEvent
@@ -421,12 +353,16 @@ export default function EventsPage() {
         }
         size="xl"
       >
-        {registrationsLoading ? (
+        {registrations.loading ? (
           <div className="py-10 text-center">
             <div className="inline-flex items-center gap-2 text-gray-500">
               <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
               <span className="text-sm">Loading registrations...</span>
             </div>
+          </div>
+        ) : registrations.error ? (
+          <div className="py-8">
+            <ErrorNotice message={registrations.error} onRetry={registrations.reload} />
           </div>
         ) : registeredUsers.length === 0 ? (
           <p className="py-8 text-center text-sm text-gray-500">
@@ -507,124 +443,125 @@ export default function EventsPage() {
 
       <Modal
         open={modalOpen}
+        busy={saving}
         onClose={() => setModalOpen(false)}
         title={editing ? "Edit Event" : "New Event"}
         size="xl"
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Input
-            label="Title *"
-            value={title}
-            placeholder="At least 3 characters (e.g. Sunday Service)"
-            error={errors.title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
-            }}
-            className="md:col-span-2"
-          />
-          <Textarea
-            label="Description *"
-            value={description}
-            placeholder="Describe the event, agenda, speakers, etc."
-            error={errors.description}
-            onChange={(e) => {
-              setDescription(e.target.value);
-              if (errors.description) setErrors((prev) => ({ ...prev, description: undefined }));
-            }}
-            className="md:col-span-2"
-          />
-          <Input
-            label="Date & Time *"
-            type="datetime-local"
-            value={dateTime}
-            error={errors.dateTime}
-            onChange={(e) => {
-              setDateTime(e.target.value);
-              if (errors.dateTime) setErrors((prev) => ({ ...prev, dateTime: undefined }));
-            }}
-          />
-          <Input
-            label="Location *"
-            value={location}
-            placeholder="e.g. Main Sanctuary / Online"
-            error={errors.location}
-            onChange={(e) => {
-              setLocation(e.target.value);
-              if (errors.location) setErrors((prev) => ({ ...prev, location: undefined }));
-            }}
-          />
-          <FileUpload
-            label={
-              editing
-                ? "Cover Image (leave empty to keep current)"
-                : "Cover Image (optional)"
-            }
-            accept="image/*"
-            onChange={setCoverFile}
-            current={
-              coverFile?.name ??
-              (editing?.cover_image ? "Current image already uploaded" : "")
-            }
-          />
-          <Input
-            label="Registration capacity"
-            type="number"
-            min="1"
-            step="1"
-            placeholder="Unlimited"
-            value={capacity}
-            error={errors.capacity}
-            onChange={(e) => {
-              setCapacity(e.target.value);
-              if (errors.capacity) setErrors((prev) => ({ ...prev, capacity: undefined }));
-            }}
-          />
-          <div className="flex items-center gap-3">
-            <input
-              id="allows_reg"
-              type="checkbox"
-              checked={allowsRegistration}
-              onChange={(e) => setAllowsRegistration(e.target.checked)}
-              className="w-4 h-4 accent-indigo-600"
+        <form onSubmit={handleSave} noValidate>
+          <fieldset disabled={saving} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Input
+              label="Title *"
+              required
+              value={title}
+              placeholder="e.g. Sunday service"
+              error={errors.title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                clear("title");
+              }}
+              containerClassName="md:col-span-2"
             />
-            <label
-              htmlFor="allows_reg"
-              className="text-sm font-medium text-gray-700"
-            >
-              Allow Registration
-            </label>
-          </div>
-          {editing && (
+            <Textarea
+              label="Description *"
+              required
+              value={description}
+              error={errors.description}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                clear("description");
+              }}
+              containerClassName="md:col-span-2"
+            />
+            <Input
+              label="Date and time (local) *"
+              required
+              type="datetime-local"
+              value={dateTime}
+              error={errors.dateTime}
+              onChange={(e) => {
+                setDateTime(e.target.value);
+                clear("dateTime");
+              }}
+            />
+            <Input
+              label="Location *"
+              required
+              value={location}
+              placeholder="e.g. Main Sanctuary / Online"
+              error={errors.location}
+              onChange={(e) => {
+                setLocation(e.target.value);
+                clear("location");
+              }}
+            />
+            <FileUpload
+              label="Cover image (optional)"
+              kind="image"
+              value={coverFile}
+              error={errors.cover}
+              onChange={(file) => { setCoverFile(file); clear("cover"); }}
+              current={editing?.cover_image ? "Keep current cover" : undefined}
+            />
+            <Input
+              label="Registration capacity"
+              type="number"
+              min="1"
+              step="1"
+              placeholder="Unlimited"
+              value={capacity}
+              error={errors.capacity}
+              onChange={(e) => {
+                setCapacity(e.target.value);
+                clear("capacity");
+              }}
+            />
             <div className="flex items-center gap-3">
               <input
-                id="is_full"
+                id="allows_reg"
                 type="checkbox"
-                checked={isFull}
-                onChange={(e) => setIsFull(e.target.checked)}
-                className="w-4 h-4 accent-red-600"
+                checked={allowsRegistration}
+                onChange={(e) => setAllowsRegistration(e.target.checked)}
+                className="w-4 h-4 accent-indigo-600"
               />
               <label
-                htmlFor="is_full"
+                htmlFor="allows_reg"
                 className="text-sm font-medium text-gray-700"
               >
-                Mark as Full
+                Allow registration
               </label>
             </div>
-          )}
-        </div>
-        <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
-          <Button
-            variant="secondary"
-            onClick={() => setModalOpen(false)}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
+            {editing && (
+              <div className="flex items-center gap-3">
+                <input
+                  id="is_full"
+                  type="checkbox"
+                  checked={isFull}
+                  onChange={(e) => setIsFull(e.target.checked)}
+                  className="w-4 h-4 accent-red-600"
+                />
+                <label
+                  htmlFor="is_full"
+                  className="text-sm font-medium text-gray-700"
+                >
+                  Mark as full
+                </label>
+              </div>
+            )}
+          </fieldset>
+          <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end sm:gap-3">
+            <Button
+              variant="secondary"
+              onClick={() => setModalOpen(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <ConfirmDialog
