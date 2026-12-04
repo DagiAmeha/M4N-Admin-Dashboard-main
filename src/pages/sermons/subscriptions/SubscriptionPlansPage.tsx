@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Plus, CreditCard } from "lucide-react";
+import { Plus, CreditCard, Pencil, Trash2 } from "lucide-react";
 import PageHeader from "../../../components/ui/PageHeader";
 import api from "../../../api/axios";
 import { apiErrorMessage } from "../../../api/errors";
@@ -10,6 +10,7 @@ import type { SubscriptionPlan } from "../../../types";
 import Table from "../../../components/ui/Table";
 import Button from "../../../components/ui/Button";
 import Modal from "../../../components/ui/Modal";
+import ConfirmDialog from "../../../components/ui/ConfirmDialog";
 import { Input, Textarea } from "../../../components/ui/Input";
 import Badge from "../../../components/ui/Badge";
 import toast from "react-hot-toast";
@@ -20,6 +21,9 @@ export default function SubscriptionPlansPage() {
   );
   const plans = list.data?.data ?? [];
   const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<SubscriptionPlan | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SubscriptionPlan | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState("");
@@ -27,14 +31,27 @@ export default function SubscriptionPlansPage() {
   const [durationDays, setDurationDays] = useState("");
   const [description, setDescription] = useState("");
 
-  const { errors, check, clear, reset } = useFieldErrors<"name" | "price" | "durationDays">();
+  const { errors, check, clear, reset } = useFieldErrors<
+    "name" | "price" | "durationDays" | "description"
+  >();
 
   function openCreate() {
     reset();
+    setEditing(null);
     setName("");
     setPrice("");
     setDurationDays("");
     setDescription("");
+    setModalOpen(true);
+  }
+
+  function openEdit(plan: SubscriptionPlan) {
+    reset();
+    setEditing(plan);
+    setName(plan.name);
+    setPrice(String(plan.price));
+    setDurationDays(String(plan.durationDays));
+    setDescription(plan.description ?? "");
     setModalOpen(true);
   }
 
@@ -43,26 +60,53 @@ export default function SubscriptionPlansPage() {
     if (saving) return;
     const amount = positivePrice(price);
     const days = wholeNumber(durationDays);
+    const cleanName = name.trim();
+    const cleanDescription = description.trim();
     if (!check(event.currentTarget, {
-      name: requiredText(name, "a plan name"),
+      name: requiredText(cleanName, "a plan name")
+        ?? (cleanName.length > 80 ? "Use 80 characters or fewer." : undefined),
       price: amount === null ? "Enter a price above 0." : undefined,
       durationDays: days === null ? "Enter a whole number of days." : undefined,
+      description: cleanDescription.length > 500
+        ? "Use 500 characters or fewer."
+        : undefined,
     }) || amount === null || days === null) return;
     setSaving(true);
     try {
-      await api.post("/api/subscription/plans/create", {
-        name: name.trim(),
+      const payload = {
+        name: cleanName,
         price: amount,
         durationDays: days,
-        ...(description.trim() ? { description: description.trim() } : {}),
-      });
-      toast.success("Plan created");
+        ...(cleanDescription ? { description: cleanDescription } : {}),
+      };
+      if (editing) {
+        await api.put(`/api/subscription/plans/${editing._id}`, payload);
+        toast.success("Plan updated");
+      } else {
+        await api.post("/api/subscription/plans/create", payload);
+        toast.success("Plan created");
+      }
       setModalOpen(false);
       list.reload();
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn’t create the plan."));
+      toast.error(apiErrorMessage(error, "Couldn’t save the plan."));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await api.delete(`/api/subscription/plans/${deleteTarget._id}`);
+      toast.success("Plan deleted");
+      setDeleteTarget(null);
+      list.reload();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Couldn’t delete the plan."));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -70,7 +114,7 @@ export default function SubscriptionPlansPage() {
     <div>
       <PageHeader
         title="Subscription Plans"
-        subtitle="Create and view active plans"
+        subtitle="Create, edit, and remove plans"
         icon={CreditCard}
         color="bg-purple-600"
         count={plans.length}
@@ -122,6 +166,27 @@ export default function SubscriptionPlansPage() {
             header: "Created",
             cell: (p) => new Date(p.createdAt).toLocaleDateString(),
           },
+          {
+            header: "Actions",
+            cell: (p) => (
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="sm" onClick={() => openEdit(p)} aria-label={`Edit ${p.name}`}>
+                  <Pencil size={14} />
+                  Edit
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-red-600"
+                  onClick={() => setDeleteTarget(p)}
+                  aria-label={`Delete ${p.name}`}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </Button>
+              </div>
+            ),
+          },
         ]}
       />
 
@@ -129,7 +194,7 @@ export default function SubscriptionPlansPage() {
         open={modalOpen}
         busy={saving}
         onClose={() => setModalOpen(false)}
-        title="New Subscription Plan"
+        title={editing ? "Edit Subscription Plan" : "New Subscription Plan"}
       >
         <form onSubmit={handleSave} noValidate>
           <fieldset disabled={saving} className="space-y-4">
@@ -137,6 +202,7 @@ export default function SubscriptionPlansPage() {
               label="Plan Name *"
               required
               value={name}
+              maxLength={80}
               error={errors.name}
               onChange={(e) => { setName(e.target.value); clear("name"); }}
               placeholder="e.g. Monthly Premium"
@@ -165,7 +231,9 @@ export default function SubscriptionPlansPage() {
             <Textarea
               label="Description (optional)"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              maxLength={500}
+              error={errors.description}
+              onChange={(e) => { setDescription(e.target.value); clear("description"); }}
               rows={3}
             />
           </fieldset>
@@ -178,11 +246,20 @@ export default function SubscriptionPlansPage() {
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Create Plan"}
+              {saving ? "Saving…" : editing ? "Save Changes" : "Create Plan"}
             </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={deleting}
+        title="Delete plan"
+        message={`Delete plan "${deleteTarget?.name}"? Existing subscriptions keep their access.`}
+      />
     </div>
   );
 }

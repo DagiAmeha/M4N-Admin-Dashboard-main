@@ -11,11 +11,13 @@ const validationMessages = new Map([
   ["location is required", "Enter a location."],
   ["valid date_time (iso string) is required", "Enter a valid date and time."],
   ["capacity must be a positive whole number or null", "Enter a whole number or leave capacity blank."],
+  ["choose regular or special.", "Choose Regular or Special."],
   ["upload the audio file to make this teaching premium", "Upload audio to make this sermon premium."],
   ["upload exceeds the 100 mb limit", "Each file must be 100 MB or less."],
   ["cannot delete category while sermons reference it", "Move its sermons before deleting this category."],
   ["category with that name already exists", "This name already exists."],
   ["another category with that name exists", "This name already exists."],
+  ["you cannot delete your own account.", "You cannot delete your own account."],
 ]);
 
 export class UserFacingError extends Error {}

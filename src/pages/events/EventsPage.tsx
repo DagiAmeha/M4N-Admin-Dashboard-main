@@ -6,12 +6,12 @@ import { apiErrorMessage } from "../../api/errors";
 import useApiQuery from "../../api/useApiQuery";
 import { requiredText, validateFile, wholeNumber } from "../../lib/validation";
 import { useFieldErrors } from "../../lib/useFieldErrors";
-import type { Event, PaginatedResponse } from "../../types";
+import type { Event, EventType, PaginatedResponse } from "../../types";
 import Table from "../../components/ui/Table";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
-import { Input, Textarea } from "../../components/ui/Input";
+import { Input, Select, Textarea } from "../../components/ui/Input";
 import FileUpload from "../../components/ui/FileUpload";
 import ErrorNotice from "../../components/ui/ErrorNotice";
 import Badge from "../../components/ui/Badge";
@@ -103,11 +103,25 @@ function normalizeRegisteredUsers(value: unknown): RegisteredUserItem[] {
   return users;
 }
 
-function localDateTime(isoDate: string): string {
-  const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function eventScheduleValues(event: Event): { date: string; time: string } {
+  const legacy = new Date(event.date_time ?? "");
+  let date = "";
+  let time = "";
+  if (Number.isFinite(legacy.getTime())) {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Addis_Ababa",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(legacy);
+    const part = (name: Intl.DateTimeFormatPartTypes) =>
+      parts.find((item) => item.type === name)?.value ?? "";
+    date = `${part("year")}-${part("month")}-${part("day")}`;
+    time = `${part("hour")}:${part("minute")}`;
+  }
+  return {
+    date: event.date?.trim() || event.date_label?.trim() || date,
+    time: event.time?.trim() || event.time_label?.trim() || time,
+  };
 }
 
 export default function EventsPage() {
@@ -136,21 +150,25 @@ export default function EventsPage() {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [dateTime, setDateTime] = useState("");
+  const [eventType, setEventType] = useState<EventType>("regular");
+  const [eventDate, setEventDate] = useState("");
+  const [eventTime, setEventTime] = useState("");
   const [location, setLocation] = useState("");
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [allowsRegistration, setAllowsRegistration] = useState(true);
   const [isFull, setIsFull] = useState(false);
   const [capacity, setCapacity] = useState("");
   const { errors, check, clear, reset } = useFieldErrors<
-    "title" | "description" | "dateTime" | "location" | "capacity" | "cover"
+    "title" | "description" | "date" | "time" | "location" | "capacity" | "cover"
   >();
 
   function openCreate() {
     setEditing(null);
     setTitle("");
     setDescription("");
-    setDateTime("");
+    setEventType("regular");
+    setEventDate("");
+    setEventTime("");
     setLocation("");
     setCoverFile(null);
     setAllowsRegistration(true);
@@ -164,7 +182,10 @@ export default function EventsPage() {
     setEditing(ev);
     setTitle(ev.title);
     setDescription(ev.description);
-    setDateTime(localDateTime(ev.date_time));
+    setEventType(ev.type ?? "regular");
+    const schedule = eventScheduleValues(ev);
+    setEventDate(schedule.date);
+    setEventTime(schedule.time);
     setLocation(ev.location);
     setCoverFile(null);
     setAllowsRegistration(ev.allows_registration);
@@ -182,25 +203,24 @@ export default function EventsPage() {
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const date = new Date(dateTime);
-    const isoDate = Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
-    const validTime = isoDate && localDateTime(isoDate) === dateTime;
     if (!check(event.currentTarget, {
       title: requiredText(title, "a title", 3),
       description: requiredText(description, "a description"),
-      dateTime: validTime ? undefined : "Choose a valid date and time.",
+      date: requiredText(eventDate, "a day or date"),
+      time: requiredText(eventTime, "a time"),
       location: requiredText(location, "a location"),
       cover: validateFile(coverFile, "image"),
       capacity: capacity && wholeNumber(capacity) === null ? "Enter a whole number above 0." : undefined,
-    }) || !isoDate) return;
+    })) return;
 
     setSaving(true);
     try {
       const fd = new FormData();
       fd.append("title", title.trim());
       fd.append("description", description.trim());
-      fd.append("date_time", editing && localDateTime(editing.date_time) === dateTime
-        ? editing.date_time : isoDate);
+      fd.append("type", eventType);
+      fd.append("date", eventDate.trim());
+      fd.append("time", eventTime.trim());
       fd.append("location", location.trim());
       fd.append("allows_registration", String(allowsRegistration));
       fd.append("capacity", capacity);
@@ -284,10 +304,9 @@ export default function EventsPage() {
             header: "Title",
             cell: (e) => <span className="font-medium">{e.title}</span>,
           },
-          {
-            header: "Date & Time",
-            cell: (e) => new Date(e.date_time).toLocaleString(),
-          },
+          { header: "Type", cell: (e) => e.type === "special" ? "Special" : "Regular" },
+          { header: "Date", cell: (e) => eventScheduleValues(e).date || "—" },
+          { header: "Time", cell: (e) => eventScheduleValues(e).time || "—" },
           { header: "Location", cell: (e) => e.location },
           {
             header: "Registrations",
@@ -473,15 +492,41 @@ export default function EventsPage() {
               }}
               containerClassName="md:col-span-2"
             />
-            <Input
-              label="Date and time (local) *"
+            <Select
+              label="Type"
               required
-              type="datetime-local"
-              value={dateTime}
-              error={errors.dateTime}
+              value={eventType}
+              onChange={(e) => setEventType(e.target.value === "special" ? "special" : "regular")}
+            >
+              <option value="regular">Regular</option>
+              <option value="special">Special</option>
+            </Select>
+            <Input
+              label="Day or date *"
+              required
+              type="text"
+              autoComplete="off"
+              maxLength={120}
+              placeholder="e.g. Sunday or 2026-12-02"
+              value={eventDate}
+              error={errors.date}
               onChange={(e) => {
-                setDateTime(e.target.value);
-                clear("dateTime");
+                setEventDate(e.target.value);
+                clear("date");
+              }}
+            />
+            <Input
+              label="Time *"
+              required
+              type="text"
+              autoComplete="off"
+              maxLength={120}
+              placeholder="e.g. ከ 3 ሰዓት ጀምሮ or 14:30"
+              value={eventTime}
+              error={errors.time}
+              onChange={(e) => {
+                setEventTime(e.target.value);
+                clear("time");
               }}
             />
             <Input

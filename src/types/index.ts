@@ -1,5 +1,6 @@
 export interface User {
   _id: string;
+  id?: string;
   firebaseUid: string;
   username: string;
   email: string;
@@ -55,11 +56,18 @@ export interface Book {
   updatedAt: string;
 }
 
+export type EventType = "regular" | "special";
+
 export interface Event {
   _id: string;
   title: string;
   description: string;
-  date_time: string;
+  type: EventType;
+  date: string;
+  time: string;
+  date_time?: string | null;
+  date_label?: string;
+  time_label?: string;
   location: string;
   cover_image?: string;
   registration_count: number;
